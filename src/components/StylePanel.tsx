@@ -6,11 +6,22 @@ import {
   distributeSelected,
   duplicateSelected,
   groupSelected,
+  previewStyle,
   ungroupSelected,
 } from '../actions';
 import { selectionUnits } from '../arrange';
 import { store, useAppState } from '../appStore';
-import type { AlignMode, Style, Tool, WhiteboardElement } from '../types';
+import { ARROWHEADS, endHead, startHead } from '../elements';
+import type {
+  AlignMode,
+  Arrowhead,
+  FillStyle,
+  StrokeStyle,
+  Style,
+  TextAlign,
+  Tool,
+  WhiteboardElement,
+} from '../types';
 import { Icon } from './Icon';
 
 const ALIGN_BUTTONS: [AlignMode, string, string, string][] = [
@@ -55,6 +66,36 @@ const FONT_SIZES: [string, number][] = [
 
 const DRAWING_TOOLS: Tool[] = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freedraw', 'text'];
 
+const STROKE_STYLE_LABELS: [StrokeStyle, string][] = [
+  ['solid', 'Solid'],
+  ['dashed', 'Dashed'],
+  ['dotted', 'Dotted'],
+];
+
+const FILL_STYLE_LABELS: [FillStyle, string][] = [
+  ['hachure', 'Hachure'],
+  ['cross-hatch', 'Cross'],
+  ['zigzag', 'Zigzag'],
+  ['solid', 'Solid'],
+];
+
+const ARROWHEAD_LABELS: Record<Arrowhead, string> = {
+  arrow: 'Arrow',
+  triangle: 'Triangle',
+  triangle_outline: 'Triangle (outline)',
+  bar: 'Bar',
+  circle: 'Dot',
+  circle_outline: 'Circle (outline)',
+  diamond: 'Diamond',
+  diamond_outline: 'Diamond (outline)',
+};
+
+const TEXT_ALIGN_LABELS: [TextAlign, string][] = [
+  ['left', 'Left'],
+  ['center', 'Center'],
+  ['right', 'Right'],
+];
+
 /** The style shown in the panel: the first selected element's, or the default. */
 function currentStyle(
   selected: WhiteboardElement[],
@@ -65,13 +106,50 @@ function currentStyle(
   if (!el) return style;
   const labelId = el.type !== 'text' && 'boundTextId' in el ? el.boundTextId : undefined;
   const label = labelId ? elements.find((x) => x.id === labelId) : undefined;
+  const linear = el.type === 'line' || el.type === 'arrow' ? el : null;
   return {
     strokeColor: el.strokeColor,
     fillColor: el.fillColor,
     strokeWidth: el.strokeWidth,
     sketchy: el.sketchy,
     fontSize: el.type === 'text' ? el.fontSize : label?.type === 'text' ? label.fontSize : style.fontSize,
+    strokeStyle: el.strokeStyle ?? 'solid',
+    fillStyle: el.fillStyle ?? 'hachure',
+    opacity: el.opacity ?? 100,
+    rounded: 'rounded' in el ? el.rounded === true : style.rounded,
+    curved: linear ? linear.curved === true : style.curved,
+    startArrowhead: linear ? startHead(linear) : style.startArrowhead,
+    endArrowhead: linear ? endHead(linear) : style.endArrowhead,
+    textAlign: el.type === 'text' ? (el.textAlign ?? 'left') : style.textAlign,
   };
+}
+
+function ArrowheadSelect({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: Arrowhead | null;
+  onChange: (v: Arrowhead | null) => void;
+}) {
+  return (
+    <label className="select-row">
+      <span>{label}</span>
+      <select
+        aria-label={`${label} arrowhead`}
+        value={value ?? 'none'}
+        onChange={(e) => onChange(e.target.value === 'none' ? null : (e.target.value as Arrowhead))}
+      >
+        <option value="none">None</option>
+        {ARROWHEADS.map((h) => (
+          <option key={h} value={h}>
+            {ARROWHEAD_LABELS[h]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }
 
 export function StylePanel() {
@@ -84,6 +162,10 @@ export function StylePanel() {
   const hasLabel = selected.some((el) => 'boundTextId' in el && el.boundTextId);
   const showFont = types.has('text') || hasLabel;
   const showWidth = [...types].some((t) => t !== 'text');
+  const showStrokeStyle = [...types].some((t) => t !== 'text' && t !== 'freedraw');
+  const showEdges = types.has('rectangle') || types.has('diamond');
+  const showLineOptions = types.has('arrow') || types.has('line');
+  const freeText = selected.some((el) => el.type === 'text' && !el.containerId) || tool === 'text';
   const current = currentStyle(selected, style, elements);
   const units = selectionUnits(elements, selectedIds).length;
   const grouped = selected.some((el) => el.groupIds?.length);
@@ -149,6 +231,141 @@ export function StylePanel() {
           </div>
         </fieldset>
       )}
+
+      {showFill && current.sketchy && (
+        <fieldset>
+          <legend>Fill style</legend>
+          <div className="segmented">
+            {FILL_STYLE_LABELS.map(([value, name]) => (
+              <button
+                key={value}
+                type="button"
+                className={current.fillStyle === value ? 'active' : ''}
+                aria-label={`Fill ${name}`}
+                aria-pressed={current.fillStyle === value}
+                onClick={() => set({ fillStyle: value })}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {showStrokeStyle && (
+        <fieldset>
+          <legend>Stroke style</legend>
+          <div className="segmented">
+            {STROKE_STYLE_LABELS.map(([value, name]) => (
+              <button
+                key={value}
+                type="button"
+                className={current.strokeStyle === value ? 'active' : ''}
+                aria-label={`Stroke ${name}`}
+                aria-pressed={current.strokeStyle === value}
+                onClick={() => set({ strokeStyle: value })}
+              >
+                <span className={`dash-sample dash-${value}`} />
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {showEdges && (
+        <fieldset>
+          <legend>Edges</legend>
+          <div className="segmented">
+            <button
+              type="button"
+              className={!current.rounded ? 'active' : ''}
+              aria-pressed={!current.rounded}
+              onClick={() => set({ rounded: false })}
+            >
+              Sharp
+            </button>
+            <button
+              type="button"
+              className={current.rounded ? 'active' : ''}
+              aria-pressed={current.rounded}
+              onClick={() => set({ rounded: true })}
+            >
+              Round
+            </button>
+          </div>
+        </fieldset>
+      )}
+
+      {showLineOptions && (
+        <fieldset>
+          <legend>Line</legend>
+          <div className="segmented">
+            <button
+              type="button"
+              className={!current.curved ? 'active' : ''}
+              aria-pressed={!current.curved}
+              onClick={() => set({ curved: false })}
+            >
+              Straight
+            </button>
+            <button
+              type="button"
+              className={current.curved ? 'active' : ''}
+              aria-pressed={current.curved}
+              title="Smooth curve through the points of lines with bends"
+              onClick={() => set({ curved: true })}
+            >
+              Curved
+            </button>
+          </div>
+          {(types.has('arrow') || selected.length > 0) && (
+            <div className="arrowheads">
+              <ArrowheadSelect
+                label="Start"
+                value={current.startArrowhead}
+                onChange={(v) => set({ startArrowhead: v })}
+              />
+              <ArrowheadSelect label="End" value={current.endArrowhead} onChange={(v) => set({ endArrowhead: v })} />
+            </div>
+          )}
+        </fieldset>
+      )}
+
+      {freeText && (
+        <fieldset>
+          <legend>Text align</legend>
+          <div className="segmented">
+            {TEXT_ALIGN_LABELS.map(([value, name]) => (
+              <button
+                key={value}
+                type="button"
+                className={current.textAlign === value ? 'active' : ''}
+                aria-label={`Align text ${name}`}
+                aria-pressed={current.textAlign === value}
+                onClick={() => set({ textAlign: value })}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      <fieldset>
+        <legend>Opacity {current.opacity}%</legend>
+        <input
+          type="range"
+          className="opacity-slider"
+          aria-label="Opacity"
+          min={0}
+          max={100}
+          step={10}
+          value={current.opacity}
+          onChange={(e) => previewStyle(store, { opacity: Number(e.target.value) })}
+          onPointerUp={(e) => set({ opacity: Number(e.currentTarget.value) })}
+          onKeyUp={(e) => set({ opacity: Number(e.currentTarget.value) })}
+        />
+      </fieldset>
 
       {showFont && (
         <fieldset>

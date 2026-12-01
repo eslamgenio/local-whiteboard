@@ -1,10 +1,19 @@
 // Import Excalidraw drawings (.excalidraw files and Excalidraw clipboard data).
 // Excalidraw's format: https://docs.excalidraw.com/docs/codebase/json-schema
 
-import { createTextElement, newSeed } from './elements';
-import { isShape } from './geometry';
+import { FILL_STYLES, STROKE_STYLES, createTextElement, newSeed, toArrowhead } from './elements';
+import { bakeRotation, isShape, normalizeAngle } from './geometry';
 import { measureText } from './text';
-import type { Binding, LinearElement, Point, WhiteboardElement } from './types';
+import type {
+  Arrowhead,
+  Binding,
+  FillStyle,
+  LinearElement,
+  Point,
+  StrokeStyle,
+  TextAlign,
+  WhiteboardElement,
+} from './types';
 
 export interface ImportResult {
   elements: WhiteboardElement[];
@@ -29,12 +38,29 @@ function binding(v: unknown): Binding | undefined {
   return isObj(v) && isStr(v.elementId) ? { elementId: v.elementId } : undefined;
 }
 
+/** Counts of things that could not be imported exactly, turned into messages at the end. */
+class Report {
+  private counts = new Map<string, number>();
+  add(message: string): void {
+    this.counts.set(message, (this.counts.get(message) ?? 0) + 1);
+  }
+  messages(): string[] {
+    return [...this.counts].map(([message, n]) => message.replace('{n}', String(n)));
+  }
+}
+
+/** Excalidraw's `roundness` (or the older `strokeSharpness`) asks for rounded corners / curves. */
+function isRounded(r: Raw): boolean {
+  if (r.roundness !== undefined) return isObj(r.roundness);
+  return r.strokeSharpness === 'round';
+}
+
 export function convertExcalidraw(data: Raw): ImportResult {
   const raw = Array.isArray(data.elements) ? data.elements : [];
   const out: WhiteboardElement[] = [];
+  const report = new Report();
   let skipped = 0;
-  let rotated = 0;
-  let startArrowheads = 0;
+  const skippedTypes = new Set<string>();
 
   for (const r of raw) {
     if (!isObj(r) || r.isDeleted === true) continue;
@@ -42,7 +68,15 @@ export function convertExcalidraw(data: Raw): ImportResult {
       skipped++;
       continue;
     }
-    if (isNum(r.angle) && Math.abs(r.angle) > 1e-3) rotated++;
+
+    const strokeStyle = STROKE_STYLES.includes(r.strokeStyle as StrokeStyle)
+      ? (r.strokeStyle as StrokeStyle)
+      : 'solid';
+    let fillStyle: FillStyle = 'hachure';
+    if (FILL_STYLES.includes(r.fillStyle as FillStyle)) fillStyle = r.fillStyle as FillStyle;
+    else if (r.fillStyle !== undefined) report.add('{n} element(s) with an unknown fill style drawn with hachure');
+    const angle = isNum(r.angle) ? normalizeAngle(r.angle) : 0;
+    if (isStr(r.link) && r.link.trim() !== '') report.add('{n} link(s) on elements not imported');
 
     const base = {
       id: r.id,
@@ -56,7 +90,10 @@ export function convertExcalidraw(data: Raw): ImportResult {
       ...(Array.isArray(r.groupIds) && r.groupIds.length > 0 && r.groupIds.every(isStr)
         ? { groupIds: [...(r.groupIds as string[])] }
         : {}),
+      ...(isNum(r.opacity) && r.opacity < 100 ? { opacity: Math.max(0, r.opacity) } : {}),
     };
+    const stroke = strokeStyle !== 'solid' ? { strokeStyle } : {};
+    const rotation = angle ? { angle } : {};
 
     switch (r.type) {
       case 'rectangle':
@@ -71,10 +108,14 @@ export function convertExcalidraw(data: Raw): ImportResult {
           : undefined;
         out.push({
           ...base,
+          ...stroke,
+          ...rotation,
+          ...(fillStyle !== 'hachure' ? { fillStyle } : {}),
           type: r.type,
           width: Math.abs(r.width),
           height: Math.abs(r.height),
           ...(label ? { boundTextId: label.id as string } : {}),
+          ...(r.type !== 'ellipse' && isRounded(r) ? { rounded: true } : {}),
         });
         break;
       }
@@ -85,38 +126,49 @@ export function convertExcalidraw(data: Raw): ImportResult {
           skipped++;
           break;
         }
-        let points = (r.points as Point[]).map(([px, py]): Point => [px, py]);
-        let start = binding(r.startBinding);
-        let end = binding(r.endBinding);
+        const points = (r.points as Point[]).map(([px, py]): Point => [px, py]);
         let type: LinearElement['type'] = r.type;
+        let startArrowhead: Arrowhead | null = null;
+        let endArrowhead: Arrowhead | null = null;
         if (type !== 'freedraw') {
-          const startHead = isStr(r.startArrowhead);
-          const endHead = isStr(r.endArrowhead);
-          if (!startHead && !endHead) type = 'line';
-          else {
-            type = 'arrow';
-            if (startHead && !endHead) {
-              // We only draw heads at the end, so flip the line around.
-              points = points.reverse();
-              [start, end] = [end, start];
-            } else if (startHead) {
-              startArrowheads++;
-            }
+          for (const [value, set] of [
+            [r.startArrowhead, (h: Arrowhead) => (startArrowhead = h)],
+            [r.endArrowhead, (h: Arrowhead) => (endArrowhead = h)],
+          ] as const) {
+            if (!isStr(value)) continue;
+            const head = toArrowhead(value);
+            if (!head) report.add('{n} arrowhead(s) of an unsupported kind (e.g. crow’s foot) drawn as plain arrows');
+            set(head ?? 'arrow');
           }
+          // No heads = a plain line; any head = an arrow (Excalidraw lines can have heads too).
+          type = startArrowhead || endArrowhead ? 'arrow' : 'line';
         }
         // Make the first point [0, 0] by moving the origin onto it.
         const [ox, oy] = points[0];
-        const el: LinearElement = {
+        let el: LinearElement = {
           ...base,
+          ...(type !== 'freedraw' ? stroke : {}),
           type,
           x: base.x + ox,
           y: base.y + oy,
           points: points.map(([px, py]): Point => [px - ox, py - oy]),
         };
         if (type !== 'freedraw') {
+          if (type === 'arrow') {
+            el.startArrowhead = startArrowhead;
+            el.endArrowhead = endArrowhead;
+          }
+          if (isRounded(r) && points.length > 2) el.curved = true;
+          const elbowed = r.elbowed === true;
+          if (elbowed) report.add('{n} elbow arrow(s) imported as fixed bent lines (they no longer re-route)');
+          // Elbow arrows keep their exact shape, so they are not re-attached to shapes.
+          const start = elbowed ? undefined : binding(r.startBinding);
+          const end = elbowed ? undefined : binding(r.endBinding);
           if (start) el.startBinding = start;
           if (end) el.endBinding = end;
         }
+        // Lines keep no angle: the rotation is applied to their points.
+        el = bakeRotation(el, angle);
         out.push(el);
         break;
       }
@@ -135,20 +187,36 @@ export function convertExcalidraw(data: Raw): ImportResult {
           sketchy,
           containerId,
         );
-        if (!containerId && r.textAlign === 'center' && isNum(r.width)) {
-          // Keep centered free text visually in place (we draw free text left-aligned).
-          el.x += (r.width - measureText(text, fontSize, sketchy).width) / 2;
+        if (containerId) {
+          if (r.verticalAlign === 'top' || r.verticalAlign === 'bottom') {
+            report.add('{n} label(s) aligned to the top/bottom of their shape imported centered');
+          }
+        } else {
+          const align: TextAlign = r.textAlign === 'center' || r.textAlign === 'right' ? r.textAlign : 'left';
+          el.textAlign = align;
+          if (align !== 'left' && isNum(r.width)) {
+            // Our font measures differently: keep the center / right edge where Excalidraw had it.
+            const width = measureText(text, fontSize, sketchy).width;
+            el.x += align === 'center' ? (r.width - width) / 2 : r.width - width;
+          }
         }
-        // Labels follow their shape, so only free text keeps Excalidraw's groups.
+        // Labels follow their shape (and its rotation), so only free text keeps groups and angle.
         out.push({
           ...el,
           seed: base.seed,
+          ...(base.opacity !== undefined ? { opacity: base.opacity } : {}),
           ...(!containerId && base.groupIds ? { groupIds: base.groupIds } : {}),
+          ...(!containerId ? rotation : {}),
         });
         break;
       }
+      case 'frame':
+      case 'magicframe':
+        report.add('{n} frame(s) skipped (the drawings inside them were kept)');
+        break;
       default:
-        skipped++; // images, frames, embeds…
+        skipped++; // images, embeds…
+        if (isStr(r.type)) skippedTypes.add(r.type);
     }
   }
 
@@ -159,6 +227,7 @@ export function convertExcalidraw(data: Raw): ImportResult {
     const container = byId.get(el.containerId);
     if (container && isShape(container)) container.boundTextId = el.id;
     else {
+      if (container) report.add('{n} label(s) on arrows/lines imported as free text');
       delete el.containerId;
       delete el.originalText;
       el.textAlign = 'left';
@@ -166,8 +235,10 @@ export function convertExcalidraw(data: Raw): ImportResult {
   }
 
   const warnings: string[] = [];
-  if (skipped) warnings.push(`${skipped} unsupported element(s) skipped (e.g. images or frames)`);
-  if (rotated) warnings.push(`${rotated} rotated element(s) imported without rotation`);
-  if (startArrowheads) warnings.push(`${startArrowheads} double-headed arrow(s) imported with one head`);
+  if (skipped) {
+    const kinds = skippedTypes.size > 0 ? `: ${[...skippedTypes].join(', ')}` : '';
+    warnings.push(`${skipped} unsupported element(s) skipped${kinds}`);
+  }
+  warnings.push(...report.messages());
   return { elements: out, warnings };
 }

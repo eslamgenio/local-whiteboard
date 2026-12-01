@@ -94,15 +94,20 @@ function TextEditorField({
 
   const { fontSize, sketchy } = editing;
   let box: { x: number; y: number; width: number; height: number };
+  /** Rotation pivot inside the editor box (world units), for rotated text and labels. */
+  let pivot: [number, number];
   if (container) {
     const maxWidth = labelMaxWidth(container, fontSize);
     const size = measureText(wrapText(value || ' ', fontSize, sketchy, maxWidth), fontSize, sketchy);
     const [cx, cy] = shapeCenter(container);
     box = { x: cx - maxWidth / 2, y: cy - size.height / 2, width: maxWidth, height: size.height };
+    pivot = [maxWidth / 2, size.height / 2];
   } else {
     const size = measureText(value || ' ', fontSize, sketchy);
     box = { x: editing.x, y: editing.y, width: size.width + fontSize, height: size.height };
+    pivot = [size.width / 2, size.height / 2];
   }
+  const angle = container ? (container.angle ?? 0) : (editing.angle ?? 0);
   const [left, top] = worldToScreen([box.x, box.y], viewport);
 
   return (
@@ -123,7 +128,9 @@ function TextEditorField({
         color: editing.color,
         width: box.width * viewport.zoom,
         height: box.height * viewport.zoom,
-        textAlign: container ? 'center' : 'left',
+        textAlign: container ? 'center' : (editing.textAlign ?? 'left'),
+        transform: angle ? `rotate(${angle}rad)` : undefined,
+        transformOrigin: `${pivot[0] * viewport.zoom}px ${pivot[1] * viewport.zoom}px`,
         whiteSpace: container ? 'pre-wrap' : 'pre',
         overflowWrap: container ? 'break-word' : 'normal',
       }}

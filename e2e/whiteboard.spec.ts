@@ -212,6 +212,7 @@ test.describe('files', () => {
       Object.defineProperty(window, 'showOpenFilePicker', { value: undefined });
     });
     await page.reload();
+    await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
   });
 
   test('save to a file, clear, then open it again', async ({ page }) => {

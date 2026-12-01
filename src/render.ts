@@ -1,23 +1,31 @@
 // Drawing the board onto a <canvas>. The whole scene is redrawn each frame.
 
 import rough from 'roughjs';
+import { alphaOf, endHead, startHead } from './elements';
 import {
   HANDLE_SIZE,
   HANDLES,
-  absolutePoints,
+  angleOf,
   boundsIntersect,
+  curvePath,
+  drawnPoints,
+  elementCenter,
   expandBounds,
-  getCommonBounds,
   getElementBounds,
   getHandlePoints,
+  getRotationHandlePoint,
+  getSelectionFrame,
+  isClosed,
   isConnector,
+  isLinear,
+  rotatedCorners,
   screenToWorld,
   selectionScreenBounds,
   worldToScreen,
 } from './geometry';
 import { GRID_SIZE } from './arrange';
 import { LINE_HEIGHT, fontString } from './text';
-import type { Bounds, Point, Viewport, WhiteboardElement } from './types';
+import type { Arrowhead, Bounds, LinearElement, Point, Viewport, WhiteboardElement } from './types';
 
 type RoughGenerator = ReturnType<typeof rough.generator>;
 export type Drawable = ReturnType<RoughGenerator['rectangle']>;
@@ -28,39 +36,156 @@ export const generator: RoughGenerator = rough.generator();
 export const SELECTION_COLOR = '#4a6cf7';
 export const BACKGROUND = '#ffffff';
 
-function roughOptions(el: WhiteboardElement, withFill: boolean): RoughOptions {
+/** Dash pattern for dashed/dotted strokes (same proportions as Excalidraw), or undefined. */
+export function dashArray(el: WhiteboardElement): number[] | undefined {
+  if (el.strokeStyle === 'dashed') return [8, 8 + el.strokeWidth];
+  if (el.strokeStyle === 'dotted') return [1.5, 6 + el.strokeWidth];
+  return undefined;
+}
+
+function roughOptions(el: WhiteboardElement, withFill: boolean, dashed = true): RoughOptions {
   const filled = withFill && el.fillColor !== 'transparent';
+  const dash = dashed ? dashArray(el) : undefined;
   return {
     seed: el.seed,
     stroke: el.strokeColor,
     strokeWidth: el.strokeWidth,
     fill: filled ? el.fillColor : undefined,
-    fillStyle: el.sketchy ? 'hachure' : 'solid',
+    // The Clean look always fills solid; the Sketchy look uses the element's fill style.
+    fillStyle: el.sketchy ? (el.fillStyle ?? 'hachure') : 'solid',
     hachureGap: el.strokeWidth * 3 + 4,
     fillWeight: Math.max(0.5, el.strokeWidth / 2),
     roughness: el.sketchy ? 1 : 0,
     bowing: el.sketchy ? 1 : 0,
-    disableMultiStroke: !el.sketchy,
+    // A doubled sketchy stroke would blur the dash pattern.
+    disableMultiStroke: !el.sketchy || dash !== undefined,
     preserveVertices: !el.sketchy,
+    ...(dash ? { strokeLineDash: dash } : {}),
   };
 }
 
-/** The three points of an arrowhead ("V" shape) at the end of `points`. */
+/** Corner radius for rounded rectangles/diamonds (like Excalidraw's adaptive radius). */
+export function cornerRadius(width: number, height: number): number {
+  return Math.min(32, Math.min(width, height) * 0.25);
+}
+
+/** SVG path of a rectangle with rounded corners. */
+export function roundedRectPath(w: number, h: number): string {
+  const r = cornerRadius(w, h);
+  return (
+    `M ${r} 0 L ${w - r} 0 Q ${w} 0 ${w} ${r} L ${w} ${h - r} Q ${w} ${h} ${w - r} ${h} ` +
+    `L ${r} ${h} Q 0 ${h} 0 ${h - r} L 0 ${r} Q 0 0 ${r} 0 Z`
+  );
+}
+
+/** SVG path of a diamond with rounded corners. */
+export function roundedDiamondPath(w: number, h: number): string {
+  const corners: Point[] = [
+    [w / 2, 0],
+    [w, h / 2],
+    [w / 2, h],
+    [0, h / 2],
+  ];
+  const side = Math.hypot(w / 2, h / 2);
+  const t = side > 0 ? Math.min(0.4, cornerRadius(w, h) / side) : 0; // fraction of each side cut off
+  const lerp = (a: Point, b: Point, f: number): Point => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  let d = '';
+  corners.forEach((c, i) => {
+    const prev = corners[(i + 3) % 4];
+    const next = corners[(i + 1) % 4];
+    const a = lerp(c, prev, t);
+    const b = lerp(c, next, t);
+    d += `${i === 0 ? 'M' : 'L'} ${a[0]} ${a[1]} Q ${c[0]} ${c[1]} ${b[0]} ${b[1]} `;
+  });
+  return `${d}Z`;
+}
+
+/** The three points of a "V" arrowhead at the end of `points` (kept for tests and simple callers). */
 export function arrowheadPoints(points: Point[], strokeWidth: number): Point[] | null {
+  const tip = headGeometry(points, 'end', strokeWidth);
+  if (!tip) return null;
+  const { at, dir, size } = tip;
+  const spread = Math.PI / 7;
+  const wing = (a: number): Point => {
+    const [ux, uy] = [Math.cos(a), Math.sin(a)];
+    return [at[0] - size * ux, at[1] - size * uy];
+  };
+  const angle = Math.atan2(dir[1], dir[0]);
+  return [wing(angle - spread), at, wing(angle + spread)];
+}
+
+/**
+ * Where an arrowhead goes: the tip point, the unit direction it points to
+ * (away from the line) and its size. Null when the line is too short.
+ */
+function headGeometry(
+  points: readonly Point[],
+  which: 'start' | 'end',
+  strokeWidth: number,
+): { at: Point; dir: Point; size: number } | null {
   const n = points.length;
   if (n < 2) return null;
-  const [x2, y2] = points[n - 1];
-  const [x1, y1] = points[n - 2];
-  const len = Math.hypot(x2 - x1, y2 - y1);
+  const pts = which === 'end' ? points : [...points].reverse();
+  const at = pts[n - 1];
+  // Walk back to the first point at least 1 unit away (curves are finely sampled).
+  let i = n - 2;
+  while (i > 0 && Math.hypot(at[0] - pts[i][0], at[1] - pts[i][1]) < 1) i--;
+  const len = Math.hypot(at[0] - pts[i][0], at[1] - pts[i][1]);
   if (len < 1) return null;
-  const size = Math.min(16 + strokeWidth * 2, len * 0.5);
-  const angle = Math.atan2(y2 - y1, x2 - x1);
-  const spread = Math.PI / 7;
-  return [
-    [x2 - size * Math.cos(angle - spread), y2 - size * Math.sin(angle - spread)],
-    [x2, y2],
-    [x2 - size * Math.cos(angle + spread), y2 - size * Math.sin(angle + spread)],
-  ];
+  let total = 0;
+  for (let k = 1; k < n; k++) total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+  const size = Math.min(16 + strokeWidth * 2, total * 0.5);
+  return { at, dir: [(at[0] - pts[i][0]) / len, (at[1] - pts[i][1]) / len], size };
+}
+
+/** rough.js shapes for one arrowhead (never dashed). */
+function arrowheadDrawables(
+  el: LinearElement,
+  points: readonly Point[],
+  which: 'start' | 'end',
+  head: Arrowhead,
+): Drawable[] {
+  const g = headGeometry(points, which, el.strokeWidth);
+  if (!g) return [];
+  const { at, dir, size } = g;
+  const [ux, uy] = dir;
+  const [px, py] = [-uy, ux]; // perpendicular
+  const back = (d: number, side: number): Point => [at[0] - ux * d + px * side, at[1] - uy * d + py * side];
+  const line = roughOptions(el, false, false);
+  const solid = { ...line, fill: el.strokeColor, fillStyle: 'solid' as const };
+  const outline = { ...line, fill: BACKGROUND, fillStyle: 'solid' as const };
+  const half = size * Math.tan(Math.PI / 7);
+  switch (head) {
+    case 'arrow':
+      return [generator.linearPath([back(size, half), at, back(size, -half)], line)];
+    case 'triangle':
+    case 'triangle_outline':
+      return [
+        generator.polygon(
+          [at, back(size, half * 0.9), back(size, -half * 0.9)],
+          head === 'triangle' ? solid : outline,
+        ),
+      ];
+    case 'bar':
+      return [generator.linearPath([back(0, size / 2), back(0, -size / 2)], line)];
+    case 'circle':
+    case 'circle_outline': {
+      const d = Math.max(4, size * 0.6);
+      const c = back(d / 2, 0);
+      return [generator.circle(c[0], c[1], d, head === 'circle' ? solid : outline)];
+    }
+    case 'diamond':
+    case 'diamond_outline': {
+      const len = size * 0.9;
+      const w = len * 0.35;
+      return [
+        generator.polygon(
+          [at, back(len / 2, w), back(len, 0), back(len / 2, -w)],
+          head === 'diamond' ? solid : outline,
+        ),
+      ];
+    }
+  }
 }
 
 // Elements are immutable, so a WeakMap keyed by the element object is a safe cache:
@@ -74,7 +199,11 @@ export function getDrawables(el: WhiteboardElement): Drawable[] {
   let result: Drawable[] = [];
   switch (el.type) {
     case 'rectangle':
-      result = [generator.rectangle(0, 0, el.width, el.height, roughOptions(el, true))];
+      result = [
+        el.rounded
+          ? generator.path(roundedRectPath(el.width, el.height), roughOptions(el, true))
+          : generator.rectangle(0, 0, el.width, el.height, roughOptions(el, true)),
+      ];
       break;
     case 'diamond': {
       const { width: w, height: h } = el;
@@ -84,19 +213,29 @@ export function getDrawables(el: WhiteboardElement): Drawable[] {
         [w / 2, h],
         [0, h / 2],
       ];
-      result = [generator.polygon(corners, roughOptions(el, true))];
+      result = [
+        el.rounded
+          ? generator.path(roundedDiamondPath(w, h), roughOptions(el, true))
+          : generator.polygon(corners, roughOptions(el, true)),
+      ];
       break;
     }
     case 'ellipse':
       result = [generator.ellipse(el.width / 2, el.height / 2, el.width, el.height, roughOptions(el, true))];
       break;
     case 'line':
-      result = [generator.linearPath(el.points, roughOptions(el, false))];
-      break;
     case 'arrow': {
-      result = [generator.linearPath(el.points, roughOptions(el, false))];
-      const head = arrowheadPoints(el.points, el.strokeWidth);
-      if (head) result.push(generator.linearPath(head, roughOptions(el, false)));
+      // A closed line with a background is drawn as a filled area (Excalidraw allows that).
+      const fill = el.type === 'line' && el.fillColor !== 'transparent' && isClosed(el.points);
+      const opts = roughOptions(el, fill);
+      if (el.curved && el.points.length > 2) result = [generator.path(curvePath(el.points), opts)];
+      else if (fill) result = [generator.polygon(el.points, opts)];
+      else result = [generator.linearPath(el.points, opts)];
+      const pts = drawnPoints(el);
+      const s = startHead(el);
+      const e = endHead(el);
+      if (s) result.push(...arrowheadDrawables(el, pts, 'start', s));
+      if (e) result.push(...arrowheadDrawables(el, pts, 'end', e));
       break;
     }
     default:
@@ -112,6 +251,11 @@ export function getDrawables(el: WhiteboardElement): Drawable[] {
  */
 export function textLineTop(i: number, fontSize: number): number {
   return i * fontSize * LINE_HEIGHT + (fontSize * (LINE_HEIGHT - 1)) / 2;
+}
+
+/** x of a text line's anchor inside the text box, for its alignment. */
+export function textAnchorX(width: number, align: string | undefined): number {
+  return align === 'center' ? width / 2 : align === 'right' ? width : 0;
 }
 
 /** Smooth SVG path through freehand points (quadratic curves via midpoints). */
@@ -131,15 +275,22 @@ export function freedrawPath(points: Point[]): string {
 
 export function drawElement(ctx: CanvasRenderingContext2D, rc: RoughCanvas, el: WhiteboardElement): void {
   ctx.save();
+  ctx.globalAlpha = alphaOf(el);
+  const angle = angleOf(el);
+  if (angle) {
+    const [cx, cy] = elementCenter(el);
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.translate(-cx, -cy);
+  }
   ctx.translate(el.x, el.y);
   switch (el.type) {
     case 'text': {
       ctx.font = fontString(el.fontSize, el.sketchy);
       ctx.fillStyle = el.strokeColor;
       ctx.textBaseline = 'top';
-      const centered = el.textAlign === 'center';
-      ctx.textAlign = centered ? 'center' : 'left';
-      const x = centered ? el.width / 2 : 0;
+      ctx.textAlign = el.textAlign ?? 'left';
+      const x = textAnchorX(el.width, el.textAlign);
       el.text.split('\n').forEach((line, i) => {
         ctx.fillText(line, x, textLineTop(i, el.fontSize));
       });
@@ -221,13 +372,17 @@ export function renderScene(
   if (opts.bindingHighlightId) {
     const target = elements.find((el) => el.id === opts.bindingHighlightId);
     if (target) {
-      const b = selectionScreenBounds(getElementBounds(target), v);
       ctx.strokeStyle = 'rgba(74, 108, 247, 0.45)';
       ctx.lineWidth = 4;
       ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.roundRect(b.minX - 2, b.minY - 2, b.maxX - b.minX + 4, b.maxY - b.minY + 4, 6);
-      ctx.stroke();
+      const b = selectionScreenBounds(getElementBounds(target), v);
+      if (angleOf(target)) {
+        strokePolygon(ctx, rotatedCorners(target).map((p) => worldToScreen(p, v)));
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(b.minX - 2, b.minY - 2, b.maxX - b.minX + 4, b.maxY - b.minY + 4, 6);
+        ctx.stroke();
+      }
     }
   }
 
@@ -265,6 +420,13 @@ function drawGrid(ctx: CanvasRenderingContext2D, visible: Bounds, zoom: number):
   ctx.restore();
 }
 
+function strokePolygon(ctx: CanvasRenderingContext2D, pts: Point[]): void {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+  ctx.stroke();
+}
+
 function drawSelection(ctx: CanvasRenderingContext2D, selected: WhiteboardElement[], v: Viewport): void {
   ctx.strokeStyle = SELECTION_COLOR;
   ctx.lineWidth = 1;
@@ -272,7 +434,7 @@ function drawSelection(ctx: CanvasRenderingContext2D, selected: WhiteboardElemen
   // A single line/arrow gets round handles on its two ends instead of a box.
   const only = selected.length === 1 ? selected[0] : null;
   if (only && isConnector(only)) {
-    const pts = absolutePoints(only);
+    const pts = only.points.map(([x, y]): Point => [only.x + x, only.y + y]);
     ctx.setLineDash([4, 4]);
     const b = selectionScreenBounds(getElementBounds(only), v);
     ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
@@ -291,24 +453,46 @@ function drawSelection(ctx: CanvasRenderingContext2D, selected: WhiteboardElemen
   if (selected.length > 1) {
     ctx.setLineDash([4, 4]);
     for (const el of selected) {
+      if (angleOf(el) && !isLinear(el)) {
+        strokePolygon(
+          ctx,
+          rotatedCorners(el).map((p) => worldToScreen(p, v)),
+        );
+        continue;
+      }
       const b = selectionScreenBounds(getElementBounds(el), v);
       ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
     }
   }
 
-  const group = getCommonBounds(selected);
-  if (!group) return;
-  const b = selectionScreenBounds(group, v);
+  const frame = getSelectionFrame(selected);
+  if (!frame) return;
+  const b = selectionScreenBounds(frame.box, v);
+  const points = getHandlePoints(b, frame.angle);
   ctx.setLineDash([]);
-  ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+  strokePolygon(ctx, [points.nw, points.ne, points.se, points.sw]);
 
-  const points = getHandlePoints(b);
+  // Rotation handle: a small circle above the top edge, joined by a short line.
+  const rot = getRotationHandlePoint(b, frame.angle);
+  ctx.beginPath();
+  ctx.moveTo(points.n[0], points.n[1]);
+  ctx.lineTo(rot[0], rot[1]);
+  ctx.stroke();
   ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(rot[0], rot[1], HANDLE_SIZE / 2 + 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
   for (const h of HANDLES) {
     const [x, y] = points[h];
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(frame.angle);
     ctx.beginPath();
-    ctx.rect(x - HANDLE_SIZE / 2, y - HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
+    ctx.rect(-HANDLE_SIZE / 2, -HANDLE_SIZE / 2, HANDLE_SIZE, HANDLE_SIZE);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
   }
 }

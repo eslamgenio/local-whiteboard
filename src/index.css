@@ -401,3 +401,51 @@ kbd {
   user-select: text;
   min-width: 20px;
 }
+
+/* ---------- Style panel: stroke style, arrowheads, opacity ---------- */
+
+.dash-sample {
+  display: block;
+  width: 24px;
+  border-top: 2px solid currentColor;
+}
+
+.dash-dashed {
+  border-top-style: dashed;
+}
+
+.dash-dotted {
+  border-top-style: dotted;
+}
+
+.arrowheads {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.select-row select {
+  flex: 1;
+  max-width: 130px;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 3px 4px;
+}
+
+.opacity-slider {
+  width: 100%;
+  accent-color: var(--accent);
+}

@@ -1,6 +1,6 @@
 // User-level commands used by the toolbar, panels, keyboard shortcuts and clipboard.
 
-import { applyStyle, createTextElement, newId } from './elements';
+import { applyStyle, createTextElement, newId, remeasureText } from './elements';
 import { downloadBlob, exportToPngBlob, exportToSvg } from './exporters';
 import { clampZoom, getCommonBounds, isShape, screenToWorld, translateElement, zoomAt } from './geometry';
 import {
@@ -68,6 +68,15 @@ export function changeStyle(store: Store, patch: Partial<Style>): void {
   if (selectedIds.length === 0) return;
   const ids = withLabels(elements, selectedIds);
   store.commit(elements.map((el) => (ids.has(el.id) ? applyStyle(el, patch) : el)));
+}
+
+/** Like changeStyle, but without an undo step (e.g. while dragging the opacity slider). */
+export function previewStyle(store: Store, patch: Partial<Style>): void {
+  store.setStyle(patch);
+  const { elements, selectedIds } = store.getState();
+  if (selectedIds.length === 0) return;
+  const ids = withLabels(elements, selectedIds);
+  store.setElements(elements.map((el) => (ids.has(el.id) ? applyStyle(el, patch) : el)));
 }
 
 export function changeLayer(store: Store, move: LayerMove): void {
@@ -193,18 +202,16 @@ export function commitTextEditing(store: Store, text: string): void {
   if (trimmed === '') {
     if (exists) store.commit(elements.filter((el) => el.id !== ed.id));
   } else if (exists) {
+    // Keep everything else (groups, rotation, opacity…); the alignment decides which edge stays put.
     store.commit(
-      elements.map((el) =>
-        el.id === ed.id && el.type === 'text'
-          ? createTextElement(el.id, trimmed, [el.x, el.y], el.fontSize, el.strokeColor, el.sketchy)
-          : el,
-      ),
+      elements.map((el) => (el.id === ed.id && el.type === 'text' ? remeasureText({ ...el, text: trimmed }) : el)),
     );
   } else {
-    store.commit([
-      ...elements,
-      createTextElement(ed.id, trimmed, [ed.x, ed.y], ed.fontSize, ed.color, ed.sketchy),
-    ]);
+    const el = createTextElement(ed.id, trimmed, [ed.x, ed.y], ed.fontSize, ed.color, ed.sketchy);
+    if (ed.textAlign && ed.textAlign !== 'left') el.textAlign = ed.textAlign;
+    const { opacity } = store.getState().style;
+    if (opacity < 100) el.opacity = opacity;
+    store.commit([...elements, el]);
   }
   finishDrawing(store, null);
 }

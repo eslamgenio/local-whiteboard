@@ -43,17 +43,20 @@ export function layoutLabel(
   const [cx, cy] = shapeCenter(nextShape);
   const x = cx - size.width / 2;
   const y = cy - size.height / 2;
+  const angle = nextShape.angle ?? 0; // labels turn with their shape
   const unchanged =
     label.text === wrapped &&
     label.originalText === source &&
     label.textAlign === 'center' &&
+    (label.angle ?? 0) === angle &&
     same(label.x, x) &&
     same(label.y, y) &&
     same(label.width, size.width) &&
     same(label.height, size.height);
-  const nextLabel: TextElement = unchanged
-    ? label
-    : { ...label, text: wrapped, originalText: source, textAlign: 'center', x, y, ...size };
+  if (unchanged) return { label, shape: nextShape };
+  const nextLabel: TextElement = { ...label, text: wrapped, originalText: source, textAlign: 'center', x, y, ...size };
+  if (angle) nextLabel.angle = angle;
+  else delete nextLabel.angle;
   return { label: nextLabel, shape: nextShape };
 }
 

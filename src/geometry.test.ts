@@ -5,7 +5,14 @@ import {
   getCommonBounds,
   getElementAt,
   getElementBounds,
+  curvePath,
   getHandleAt,
+  normalizeAngle,
+  pointOnOutline,
+  resizeRotated,
+  rotateElement,
+  rotatePoint,
+  sampleCurve,
   hitTest,
   mapElementsToBounds,
   resizeBounds,
@@ -191,4 +198,105 @@ it('snapAngle snaps to 45° steps', () => {
   const [x, y] = snapAngle(100, 10);
   expect(y).toBeCloseTo(0);
   expect(x).toBeCloseTo(Math.hypot(100, 10));
+});
+
+describe('rotation', () => {
+  // A 200x100 rectangle at (100, 100), turned 90°: it now covers x 150..250, y 50..250.
+  const turned = rect({ angle: Math.PI / 2, fillColor: '#ffc9c9' });
+
+  it('rotates points around a center', () => {
+    const [x, y] = rotatePoint([10, 0], [0, 0], Math.PI / 2);
+    expect(x).toBeCloseTo(0);
+    expect(y).toBeCloseTo(10);
+  });
+
+  it('gives the bounds of the rotated box', () => {
+    const b = getElementBounds(turned);
+    expect(b.minX).toBeCloseTo(150);
+    expect(b.maxX).toBeCloseTo(250);
+    expect(b.minY).toBeCloseTo(50);
+    expect(b.maxY).toBeCloseTo(250);
+  });
+
+  it('hit-tests in the rotated frame', () => {
+    expect(hitTest(turned, [200, 60], 1)).toBe(true); // inside only when rotated
+    expect(hitTest(turned, [120, 150], 1)).toBe(false); // inside only when not rotated
+  });
+
+  it('resizes a rotated element in its own frame, keeping the opposite side in place', () => {
+    // Dragging the "e" handle of the turned box moves its (world) bottom edge down by 50.
+    const r = resizeRotated(turned, 'e', 0, 50, false);
+    expect(r.width).toBeCloseTo(250);
+    expect(r.height).toBeCloseTo(100);
+    const after = rect({ ...r, angle: Math.PI / 2 });
+    const b = getElementBounds(after);
+    expect(b.minY).toBeCloseTo(50); // top (the "w" side) did not move
+    expect(b.maxY).toBeCloseTo(300);
+  });
+
+  it('turns shapes by angle and lines by their points', () => {
+    const r = rotateElement(rect(), [200, 150], Math.PI / 2) as ShapeElement;
+    expect(r.angle).toBeCloseTo(Math.PI / 2);
+    expect(r.x).toBeCloseTo(100); // turned around its own center: same box
+    const l = rotateElement(line(), [0, 0], Math.PI / 2) as LinearElement;
+    expect(l.angle).toBeUndefined();
+    expect(l.points[1][0]).toBeCloseTo(0);
+    expect(l.points[1][1]).toBeCloseTo(100);
+    expect(normalizeAngle(Math.PI * 2 + 0.5)).toBeCloseTo(0.5);
+    expect(normalizeAngle(-Math.PI * 2)).toBe(0);
+  });
+
+  it('places arrow ends on the outline of a rotated shape', () => {
+    const tall = rect({ angle: Math.PI / 2 }); // 200 wide box turned upright: 100 wide, 200 tall
+    const [x, y] = pointOnOutline(tall, [200, 400], 0); // straight down from the center (200, 150)
+    expect(x).toBeCloseTo(200);
+    expect(y).toBeCloseTo(250);
+  });
+
+  it('finds rotated handles', () => {
+    const v: Viewport = { offsetX: 0, offsetY: 0, zoom: 1 };
+    const box = { minX: 100, minY: 100, maxX: 300, maxY: 200 };
+    // Turned 90°, the "n" handle sits on the right side of the screen box.
+    expect(getHandleAt([200 + 50 + 4, 150], box, v, Math.PI / 2)).toBe('n');
+  });
+});
+
+describe('curves', () => {
+  const curvy = line({
+    points: [
+      [0, 0],
+      [50, 50],
+      [100, 0],
+    ],
+    curved: true,
+  });
+
+  it('passes through every point', () => {
+    const pts = sampleCurve(curvy.points);
+    expect(pts[0]).toEqual([0, 0]);
+    expect(pts.some(([x, y]) => Math.abs(x - 50) < 1e-6 && Math.abs(y - 50) < 1e-6)).toBe(true);
+    expect(pts[pts.length - 1][0]).toBeCloseTo(100);
+    expect(curvePath(curvy.points)).toMatch(/^M 0 0 C /);
+  });
+
+  it('hit-tests along the curve, not the straight segments', () => {
+    const straight = { ...curvy, curved: false };
+    // Halfway along the first segment the curve bulges outwards (above the straight line).
+    const onStraight: [number, number] = [25, 25];
+    expect(hitTest(straight, onStraight, 1)).toBe(true);
+    expect(hitTest(curvy, onStraight, 1)).toBe(false);
+  });
+
+  it('fills closed lines', () => {
+    const closed = line({
+      fillColor: '#a5d8ff',
+      points: [
+        [0, 0],
+        [100, 0],
+        [100, 100],
+        [0, 0],
+      ],
+    });
+    expect(hitTest(closed, [80, 40], 1)).toBe(true);
+  });
 });

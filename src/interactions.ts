@@ -14,15 +14,21 @@ import {
   getElementBounds,
   getEndpointAt,
   getHandleAt,
+  getSelectionFrame,
   isBoundText,
   isConnector,
+  isLinear,
+  isOnRotationHandle,
   isShape,
   mapElementsToBounds,
   resizeBounds,
+  resizeRotated,
+  rotateElement,
   screenToWorld,
   snapAngle,
   zoomAt,
 } from './geometry';
+import { measureText } from './text';
 import type { Store } from './store';
 import type { Bounds, Handle, LinearElement, Point, Tool, Viewport, WhiteboardElement } from './types';
 
@@ -54,6 +60,16 @@ type Gesture =
       handle: Handle;
       startWorld: Point;
       startBounds: Bounds;
+      startElements: WhiteboardElement[];
+      /** Rotation of the selection box (only a single rotated element has one). */
+      angle: number;
+    }
+  | {
+      kind: 'rotate';
+      center: Point;
+      startPointerAngle: number;
+      /** Rotation of the selection box when the drag started (for 15° snapping). */
+      startAngle: number;
       startElements: WhiteboardElement[];
     }
   | { kind: 'endpoint'; id: string; which: 0 | 1 }
@@ -95,6 +111,11 @@ function replaceById(
   updates: Map<string, WhiteboardElement>,
 ): WhiteboardElement[] {
   return elements.map((el) => updates.get(el.id) ?? el);
+}
+
+/** Whether resizing keeps proportions without Shift (Shift then frees them). */
+function keepsAspectByDefault(elements: readonly WhiteboardElement[]): boolean {
+  return elements.length > 0 && elements.every((el) => (el.type as string) === 'image');
 }
 
 /** Copy of a line/arrow with one end (0 = start, 1 = end) moved and (un)attached. */
@@ -145,8 +166,9 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     if (connector && getEndpointAt(screen, connector, s.viewport) !== null) {
       return void (canvas.style.cursor = 'pointer');
     }
-    const group = connector ? null : getCommonBounds(selectedElements());
-    const handle = group ? getHandleAt(screen, group, s.viewport) : null;
+    const frame = connector ? null : getSelectionFrame(selectedElements());
+    if (frame && isOnRotationHandle(screen, frame, s.viewport)) return void (canvas.style.cursor = 'grab');
+    const handle = frame ? getHandleAt(screen, frame.box, s.viewport, frame.angle) : null;
     if (handle) return void (canvas.style.cursor = RESIZE_CURSORS[handle]);
     canvas.style.cursor = getElementAt(s.elements, toWorld(screen), tolerance()) ? 'move' : 'default';
   }
@@ -200,15 +222,28 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         }
 
         const selected = selectedElements();
-        const group = connector ? null : getCommonBounds(selected);
-        const handle = group ? getHandleAt(screen, group, s.viewport) : null;
-        if (group && handle) {
+        const frame = connector ? null : getSelectionFrame(selected);
+        if (frame && isOnRotationHandle(screen, frame, s.viewport)) {
+          const center: Point = [(frame.box.minX + frame.box.maxX) / 2, (frame.box.minY + frame.box.maxY) / 2];
+          gesture = {
+            kind: 'rotate',
+            center,
+            startPointerAngle: Math.atan2(world[1] - center[1], world[0] - center[0]),
+            startAngle: frame.angle,
+            // Labels turn with their shapes (see normalizeScene), so they are left out.
+            startElements: selected.filter((el) => !isBoundText(el)),
+          };
+          return;
+        }
+        const handle = frame ? getHandleAt(screen, frame.box, s.viewport, frame.angle) : null;
+        if (frame && handle) {
           gesture = {
             kind: 'resize',
             handle,
             startWorld: world,
-            startBounds: group,
+            startBounds: frame.angle ? getCommonBounds(selected)! : frame.box,
             startElements: selected,
+            angle: frame.angle,
           };
           return;
         }
@@ -405,8 +440,24 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
       case 'resize': {
         const dx = world[0] - gesture.startWorld[0];
         const dy = world[1] - gesture.startWorld[1];
-        const target = resizeBounds(gesture.startBounds, gesture.handle, dx, dy, e.shiftKey);
-        if (s.gridOn && !e.shiftKey) {
+        const keepAspect = e.shiftKey !== keepsAspectByDefault(gesture.startElements);
+        if (gesture.angle && gesture.startElements.length === 1) {
+          // A single rotated element: resize in its own frame.
+          const el = gesture.startElements[0];
+          if (isLinear(el)) return;
+          const box = resizeRotated(el, gesture.handle, dx, dy, keepAspect || el.type === 'text');
+          let next: WhiteboardElement = { ...el, ...box };
+          if (el.type === 'text') {
+            const fontSize = Math.max(4, (el.fontSize * box.height) / Math.max(1, el.height));
+            const size = measureText(el.text, fontSize, el.sketchy);
+            const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+            next = { ...el, fontSize, ...size, x: cx - size.width / 2, y: cy - size.height / 2 };
+          }
+          store.setElements(replaceById(s.elements, new Map([[el.id, next]])));
+          return;
+        }
+        const target = resizeBounds(gesture.startBounds, gesture.handle, dx, dy, keepAspect);
+        if (s.gridOn && !keepAspect) {
           // Snap only the edges being dragged.
           const h = gesture.handle;
           if (h.includes('w')) target.minX = snapValue(target.minX);
@@ -416,6 +467,19 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         }
         const resized = mapElementsToBounds(gesture.startElements, gesture.startBounds, target);
         store.setElements(replaceById(s.elements, new Map(resized.map((el) => [el.id, el]))));
+        return;
+      }
+      case 'rotate': {
+        const { center, startElements, startAngle } = gesture;
+        let delta = Math.atan2(world[1] - center[1], world[0] - center[0]) - gesture.startPointerAngle;
+        if (e.shiftKey) {
+          // Shift snaps the resulting angle to 15° steps.
+          const step = Math.PI / 12;
+          delta = Math.round((startAngle + delta) / step) * step - startAngle;
+        }
+        const updates = new Map<string, WhiteboardElement>();
+        for (const el of startElements) updates.set(el.id, rotateElement(el, center, delta));
+        store.setElements(replaceById(s.elements, updates));
         return;
       }
       case 'endpoint': {
@@ -482,6 +546,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         else if (g.selectOnlyOnClick) store.setSelection(g.selectOnlyOnClick);
         break;
       case 'resize':
+      case 'rotate':
       case 'endpoint':
         store.commit();
         break;
@@ -506,6 +571,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
             fontSize: s.style.fontSize,
             color: s.style.strokeColor,
             sketchy: s.style.sketchy,
+            textAlign: s.style.textAlign,
           });
         }
         break;
@@ -541,6 +607,8 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         fontSize: hit.fontSize,
         color: hit.strokeColor,
         sketchy: hit.sketchy,
+        textAlign: hit.textAlign,
+        angle: hit.angle,
       });
     } else if (!hit) {
       // Double-click on empty canvas starts a new text, like Excalidraw.
@@ -553,6 +621,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         fontSize: s.style.fontSize,
         color: s.style.strokeColor,
         sketchy: s.style.sketchy,
+        textAlign: s.style.textAlign,
       });
     }
   }

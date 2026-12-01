@@ -42,6 +42,14 @@ export const DEFAULT_STYLE: Style = {
   strokeWidth: 2,
   sketchy: true,
   fontSize: 24,
+  strokeStyle: 'solid',
+  fillStyle: 'hachure',
+  opacity: 100,
+  rounded: false,
+  curved: false,
+  startArrowhead: null,
+  endArrowhead: 'arrow',
+  textAlign: 'left',
 };
 
 export const DEFAULT_VIEWPORT: Viewport = { offsetX: 0, offsetY: 0, zoom: 1 };

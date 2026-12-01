@@ -7,6 +7,21 @@ export type Point = [number, number];
 export type Tool =
   'select' | 'hand' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser';
 
+export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
+/** How a shape's background is painted in the Sketchy look (the Clean look always fills solid). */
+export type FillStyle = 'hachure' | 'cross-hatch' | 'zigzag' | 'solid';
+/** Line end decorations (same names as Excalidraw; its legacy 'dot' is read as 'circle'). */
+export type Arrowhead =
+  | 'arrow'
+  | 'triangle'
+  | 'triangle_outline'
+  | 'bar'
+  | 'circle'
+  | 'circle_outline'
+  | 'diamond'
+  | 'diamond_outline';
+export type TextAlign = 'left' | 'center' | 'right';
+
 /** Style applied to newly created elements (and to the selection when changed). */
 export interface Style {
   strokeColor: string;
@@ -16,6 +31,17 @@ export interface Style {
   /** true = hand-drawn (rough.js) look, false = clean geometric look. */
   sketchy: boolean;
   fontSize: number;
+  strokeStyle: StrokeStyle;
+  fillStyle: FillStyle;
+  /** 0 (invisible) to 100 (opaque). */
+  opacity: number;
+  /** Rounded corners for rectangles and diamonds. */
+  rounded: boolean;
+  /** Smooth curve through the points of lines/arrows. */
+  curved: boolean;
+  startArrowhead: Arrowhead | null;
+  endArrowhead: Arrowhead | null;
+  textAlign: TextAlign;
 }
 
 interface BaseElement {
@@ -34,6 +60,18 @@ interface BaseElement {
    * Clicking any member selects every element of its outermost group.
    */
   groupIds?: string[];
+  // Optional style fields (added in file version 3). Missing = the default noted.
+  /** Default 'solid'. */
+  strokeStyle?: StrokeStyle;
+  /** Default 'hachure' (only used by the Sketchy look). */
+  fillStyle?: FillStyle;
+  /** 0–100, default 100. */
+  opacity?: number;
+  /**
+   * Rotation in radians, clockwise, around the center of the element's (unrotated) box.
+   * Lines/arrows/freehand never keep an angle: their rotation is applied to their points.
+   */
+  angle?: number;
 }
 
 /** Shapes that can hold a text label and that arrows can attach to. */
@@ -45,6 +83,8 @@ export interface ShapeElement extends BaseElement {
   height: number;
   /** Id of the text element shown inside this shape, if any. */
   boundTextId?: string;
+  /** Rounded corners (rectangles and diamonds). */
+  rounded?: boolean;
 }
 
 /** An arrow/line end attached to a shape. The end follows the shape when it moves. */
@@ -58,6 +98,12 @@ export interface LinearElement extends BaseElement {
   points: Point[];
   startBinding?: Binding;
   endBinding?: Binding;
+  /** Draw a smooth curve through the points instead of straight segments. */
+  curved?: boolean;
+  /** Missing = none. */
+  startArrowhead?: Arrowhead | null;
+  /** Missing = 'arrow' for arrows (older files), none for lines. `null` = explicitly none. */
+  endArrowhead?: Arrowhead | null;
 }
 
 export interface TextElement extends BaseElement {
@@ -68,7 +114,8 @@ export interface TextElement extends BaseElement {
   /** Measured size of the text block, cached for hit-testing and selection. */
   width: number;
   height: number;
-  textAlign?: 'left' | 'center';
+  /** Default 'left'. Labels are always centered. */
+  textAlign?: TextAlign;
   /** Set when this text is the label of a shape. */
   containerId?: string;
   /** For labels: the text as typed, before wrapping to the shape's width. */
@@ -108,6 +155,9 @@ export interface TextEditing {
   sketchy: boolean;
   /** Set when editing the label of a shape. */
   containerId?: string;
+  textAlign?: TextAlign;
+  /** Rotation of the text being edited (radians). */
+  angle?: number;
 }
 
 export type Theme = 'light' | 'dark';

@@ -78,13 +78,146 @@ export function absolutePoints(el: LinearElement): Point[] {
   return el.points.map(([x, y]): Point => [el.x + x, el.y + y]);
 }
 
+// ---------- Rotation & curves ----------
+
+/** Rotate `p` around `center` by `angle` radians (clockwise on screen, since y points down). */
+export function rotatePoint([px, py]: Point, [cx, cy]: Point, angle: number): Point {
+  if (!angle) return [px, py];
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = px - cx;
+  const dy = py - cy;
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+}
+
+/** The element's rotation in radians (0 when missing). */
+export const angleOf = (el: WhiteboardElement): number => el.angle ?? 0;
+
+/** Center of the element's unrotated box: the point it rotates around. */
+export function elementCenter(el: WhiteboardElement): Point {
+  const b = unrotatedBounds(el);
+  return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
+}
+
+/**
+ * A line/arrow/freehand with its rotation applied to its points (angle removed).
+ * Lines never keep an angle, so bindings and hit-testing can use plain points.
+ */
+export function bakeRotation(el: LinearElement, angle: number): LinearElement {
+  const next = { ...el };
+  delete next.angle;
+  if (!angle) return next;
+  const c = elementCenter(next);
+  const abs = absolutePoints(next).map((p) => rotatePoint(p, c, angle));
+  const [ox, oy] = abs[0];
+  return { ...next, x: ox, y: oy, points: abs.map(([x, y]): Point => [x - ox, y - oy]) };
+}
+
+/**
+ * Cubic Bézier segments of a smooth (Catmull-Rom) curve through `points`:
+ * for each segment [start, control1, control2, end].
+ */
+export function curveSegments(points: readonly Point[]): [Point, Point, Point, Point][] {
+  const segs: [Point, Point, Point, Point][] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    segs.push([
+      p1,
+      [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+      [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+      p2,
+    ]);
+  }
+  return segs;
+}
+
+/** SVG path data for a smooth curve through `points`. */
+export function curvePath(points: readonly Point[]): string {
+  if (points.length === 0) return '';
+  let d = `M ${points[0][0]} ${points[0][1]}`;
+  for (const [, c1, c2, e] of curveSegments(points)) {
+    d += ` C ${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${e[0]} ${e[1]}`;
+  }
+  return d;
+}
+
+/** Points along a smooth curve through `points` (for hit-testing, bounds and arrowheads). */
+export function sampleCurve(points: readonly Point[], perSegment = 12): Point[] {
+  if (points.length < 3) return points.map(([x, y]): Point => [x, y]);
+  const out: Point[] = [[points[0][0], points[0][1]]];
+  for (const [a, b, c, d] of curveSegments(points)) {
+    for (let k = 1; k <= perSegment; k++) {
+      const t = k / perSegment;
+      const u = 1 - t;
+      out.push([
+        u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0],
+        u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1],
+      ]);
+    }
+  }
+  return out;
+}
+
+/** The points a line/arrow is drawn through, relative to (x, y): sampled when curved. */
+export function drawnPoints(el: LinearElement): Point[] {
+  return el.curved && el.type !== 'freedraw' ? sampleCurve(el.points) : el.points;
+}
+
+/** First and last point (nearly) the same: the line outlines a closed area. */
+export function isClosed(points: readonly Point[]): boolean {
+  if (points.length < 3) return false;
+  const [a, b] = [points[0], points[points.length - 1]];
+  return Math.hypot(a[0] - b[0], a[1] - b[1]) < 1;
+}
+
+function pointInPolygon([px, py]: Point, poly: readonly Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Axis-aligned box around the element as drawn (including its rotation). */
 export function getElementBounds(el: WhiteboardElement): Bounds {
+  const b = unrotatedBounds(el);
+  const angle = angleOf(el);
+  if (!angle) return b;
+  const corners = rotatedCorners(el);
+  return {
+    minX: Math.min(...corners.map((p) => p[0])),
+    minY: Math.min(...corners.map((p) => p[1])),
+    maxX: Math.max(...corners.map((p) => p[0])),
+    maxY: Math.max(...corners.map((p) => p[1])),
+  };
+}
+
+/** The four corners of the element's box, rotated with it (top-left, top-right, bottom-right, bottom-left). */
+export function rotatedCorners(el: WhiteboardElement): Point[] {
+  const b = unrotatedBounds(el);
+  const c: Point = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
+  const corners: Point[] = [
+    [b.minX, b.minY],
+    [b.maxX, b.minY],
+    [b.maxX, b.maxY],
+    [b.minX, b.maxY],
+  ];
+  return corners.map((p) => rotatePoint(p, c, angleOf(el)));
+}
+
+/** Bounds ignoring rotation (the element's own box). */
+export function unrotatedBounds(el: WhiteboardElement): Bounds {
   if (isLinear(el)) {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (const [px, py] of el.points) {
+    for (const [px, py] of drawnPoints(el)) {
       minX = Math.min(minX, px);
       minY = Math.min(minY, py);
       maxX = Math.max(maxX, px);
@@ -158,10 +291,13 @@ function diamondPoints(b: Bounds): Point[] {
  * Does world point `p` hit the element? `tolerance` is in world units.
  * Unfilled shapes are only hit near their outline, like Excalidraw.
  */
-export function hitTest(el: WhiteboardElement, p: Point, tolerance: number): boolean {
+export function hitTest(el: WhiteboardElement, point: Point, tolerance: number): boolean {
+  // Test in the element's own (unrotated) frame.
+  const angle = angleOf(el);
+  const p = angle ? rotatePoint(point, elementCenter(el), -angle) : point;
   const [px, py] = p;
   const tol = tolerance + el.strokeWidth / 2;
-  const b = getElementBounds(el);
+  const b = unrotatedBounds(el);
   const insideBox = boundsContainPoint(b, p);
   const filled = el.fillColor !== 'transparent';
 
@@ -196,7 +332,9 @@ export function hitTest(el: WhiteboardElement, p: Point, tolerance: number): boo
       return Math.abs(r - 1) * Math.min(rx, ry) <= tol;
     }
     default: {
-      const pts = absolutePoints(el);
+      const pts = drawnPoints(el).map(([x, y]): Point => [el.x + x, el.y + y]);
+      // A closed, filled line is hit anywhere inside.
+      if (filled && el.type === 'line' && isClosed(el.points) && pointInPolygon(p, pts)) return true;
       if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= tol;
       for (let i = 1; i < pts.length; i++) {
         if (distanceToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
@@ -239,7 +377,8 @@ export function getBindableShapeAt(
   for (let i = elements.length - 1; i >= 0; i--) {
     const el = elements[i];
     if (!isShape(el) || el.id === excludeId) continue;
-    if (boundsContainPoint(expandBounds(getElementBounds(el), tolerance), p)) return el;
+    const local = rotatePoint(p, elementCenter(el), -angleOf(el));
+    if (boundsContainPoint(expandBounds(unrotatedBounds(el), tolerance), local)) return el;
   }
   return null;
 }
@@ -250,12 +389,12 @@ export function getBindableShapeAt(
  */
 export function pointOnOutline(shape: ShapeElement, toward: Point, gap: number): Point {
   const [cx, cy] = shapeCenter(shape);
-  let dx = toward[0] - cx;
-  let dy = toward[1] - cy;
-  const len = Math.hypot(dx, dy);
+  const len = Math.hypot(toward[0] - cx, toward[1] - cy);
   if (len < 1e-6) return [cx, cy];
-  dx /= len;
-  dy /= len;
+  const ux = (toward[0] - cx) / len;
+  const uy = (toward[1] - cy) / len;
+  // Measure the distance to the outline in the shape's own (unrotated) frame.
+  const [dx, dy] = rotatePoint([ux, uy], [0, 0], -angleOf(shape));
   const hw = shape.width / 2;
   const hh = shape.height / 2;
   let t: number; // distance from center to the outline along (dx, dy)
@@ -271,17 +410,18 @@ export function pointOnOutline(shape: ShapeElement, toward: Point, gap: number):
       Math.abs(dy) > 1e-9 ? hh / Math.abs(dy) : Infinity,
     );
   }
-  return [cx + dx * (t + gap), cy + dy * (t + gap)];
+  return [cx + ux * (t + gap), cy + uy * (t + gap)];
 }
 
 // ---------- Selection handles & resizing ----------
 
 export const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 
-export function getHandlePoints(b: Bounds): Record<Handle, Point> {
+/** Handle positions of box `b`, turned by `angle` around its center. */
+export function getHandlePoints(b: Bounds, angle = 0): Record<Handle, Point> {
   const cx = (b.minX + b.maxX) / 2;
   const cy = (b.minY + b.maxY) / 2;
-  return {
+  const points: Record<Handle, Point> = {
     nw: [b.minX, b.minY],
     n: [cx, b.minY],
     ne: [b.maxX, b.minY],
@@ -291,6 +431,64 @@ export function getHandlePoints(b: Bounds): Record<Handle, Point> {
     sw: [b.minX, b.maxY],
     w: [b.minX, cy],
   };
+  if (angle) for (const h of HANDLES) points[h] = rotatePoint(points[h], [cx, cy], angle);
+  return points;
+}
+
+/** Screen pixels between the top edge of the selection and the rotation handle. */
+export const ROTATION_HANDLE_OFFSET = 22;
+
+/** Position of the rotation handle for the (screen) selection box `b`. */
+export function getRotationHandlePoint(b: Bounds, angle = 0): Point {
+  const c: Point = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
+  return rotatePoint([c[0], b.minY - ROTATION_HANDLE_OFFSET], c, angle);
+}
+
+/**
+ * The box the selection handles are drawn on, in world units, and its rotation.
+ * A single rotated shape/text/image gets a box turned with it; anything else an upright box.
+ */
+export interface SelectionFrame {
+  box: Bounds;
+  angle: number;
+}
+
+export function getSelectionFrame(selected: readonly WhiteboardElement[]): SelectionFrame | null {
+  if (selected.length === 1 && !isLinear(selected[0]) && angleOf(selected[0])) {
+    return { box: unrotatedBounds(selected[0]), angle: angleOf(selected[0]) };
+  }
+  const box = getCommonBounds(selected);
+  return box ? { box, angle: 0 } : null;
+}
+
+/** Is the screen point on the rotation handle of `frame`? */
+export function isOnRotationHandle(screenPoint: Point, frame: SelectionFrame, v: Viewport): boolean {
+  const [hx, hy] = getRotationHandlePoint(selectionScreenBounds(frame.box, v), frame.angle);
+  return Math.hypot(screenPoint[0] - hx, screenPoint[1] - hy) <= HANDLE_SIZE / 2 + 4;
+}
+
+/**
+ * Resize a single rotated element by dragging `handle` by (dx, dy) world units:
+ * the drag is measured in the element's own frame and the opposite side stays put.
+ */
+export function resizeRotated<T extends WhiteboardElement & { width: number; height: number }>(
+  el: T,
+  handle: Handle,
+  dx: number,
+  dy: number,
+  keepAspect: boolean,
+): { x: number; y: number; width: number; height: number } {
+  const angle = angleOf(el);
+  const start = unrotatedBounds(el);
+  const center = elementCenter(el);
+  const [ldx, ldy] = rotatePoint([dx, dy], [0, 0], -angle);
+  const t = resizeBounds(start, handle, ldx, ldy, keepAspect);
+  const width = Math.max(1, Math.abs(t.maxX - t.minX));
+  const height = Math.max(1, Math.abs(t.maxY - t.minY));
+  // New center in the local frame, then turned back into world coordinates.
+  const local: Point = [(t.minX + t.maxX) / 2, (t.minY + t.maxY) / 2];
+  const [wx, wy] = rotatePoint(local, center, angle);
+  return { x: wx - width / 2, y: wy - height / 2, width, height };
 }
 
 /** Selection outline in screen space (world bounds + padding). */
@@ -301,8 +499,8 @@ export function selectionScreenBounds(world: Bounds, v: Viewport): Bounds {
 }
 
 /** Which resize handle (if any) is under the screen point. */
-export function getHandleAt(screenPoint: Point, world: Bounds, v: Viewport): Handle | null {
-  const points = getHandlePoints(selectionScreenBounds(world, v));
+export function getHandleAt(screenPoint: Point, world: Bounds, v: Viewport, angle = 0): Handle | null {
+  const points = getHandlePoints(selectionScreenBounds(world, v), angle);
   const reach = HANDLE_SIZE / 2 + 3;
   for (const h of HANDLES) {
     const [hx, hy] = points[h];
@@ -372,6 +570,22 @@ export function mapElementsToBounds(
   const mapY = (y: number) => (fh === 0 ? y + (to.minY - from.minY) : to.minY + (y - from.minY) * sy);
 
   return elements.map((el): WhiteboardElement => {
+    if (angleOf(el) && !isLinear(el)) {
+      // Rotated elements: move the center and scale the size. Exact for proportional
+      // resizing; stretching a rotated element along one axis is an approximation.
+      const [cx, cy] = elementCenter(el);
+      const ncx = mapX(cx);
+      const ncy = mapY(cy);
+      if (el.type === 'text') {
+        if (el.containerId) return el;
+        const fontSize = Math.max(4, el.fontSize * Math.abs(sy || 1));
+        const size = measureText(el.text, fontSize, el.sketchy);
+        return { ...el, x: ncx - size.width / 2, y: ncy - size.height / 2, fontSize, ...size };
+      }
+      const w = el.width * Math.abs(sx);
+      const h = el.height * Math.abs(sy);
+      return { ...el, x: ncx - w / 2, y: ncy - h / 2, width: w, height: h };
+    }
     if (isLinear(el)) {
       const abs = el.points.map(([px, py]): Point => [mapX(el.x + px), mapY(el.y + py)]);
       const [ox, oy] = abs[0];
@@ -395,6 +609,29 @@ export function mapElementsToBounds(
       height: Math.abs(y2 - y1),
     };
   });
+}
+
+/** Angle in [0, 2π), with values within a hair of a full turn rounded to 0. */
+export function normalizeAngle(a: number): number {
+  const full = Math.PI * 2;
+  const n = ((a % full) + full) % full;
+  return n < 1e-9 || full - n < 1e-9 ? 0 : n;
+}
+
+/** Turn an element by `delta` radians around `center` (lines get their points turned instead). */
+export function rotateElement(el: WhiteboardElement, center: Point, delta: number): WhiteboardElement {
+  if (isLinear(el)) {
+    const abs = absolutePoints(el).map((p) => rotatePoint(p, center, delta));
+    const [ox, oy] = abs[0];
+    return { ...el, x: ox, y: oy, points: abs.map(([x, y]): Point => [x - ox, y - oy]) };
+  }
+  const c = elementCenter(el);
+  const [nx, ny] = rotatePoint(c, center, delta);
+  const next: WhiteboardElement = { ...el, x: el.x + nx - c[0], y: el.y + ny - c[1] };
+  const angle = normalizeAngle(angleOf(el) + delta);
+  if (angle) next.angle = angle;
+  else delete next.angle;
+  return next;
 }
 
 export function translateElement<T extends WhiteboardElement>(el: T, dx: number, dy: number): T {

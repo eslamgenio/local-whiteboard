@@ -1,7 +1,17 @@
 // Export the board as PNG or SVG.
 
-import { getCommonBounds } from './geometry';
-import { BACKGROUND, freedrawPath, generator, getDrawables, renderScene, textLineTop } from './render';
+import { alphaOf } from './elements';
+import { angleOf, elementCenter, getCommonBounds } from './geometry';
+import {
+  BACKGROUND,
+  freedrawPath,
+  generator,
+  getDrawables,
+  renderScene,
+  textAnchorX,
+  textLineTop,
+  type Drawable,
+} from './render';
 import { fontFamily } from './text';
 import type { Bounds, WhiteboardElement } from './types';
 
@@ -47,6 +57,29 @@ export function escapeXml(s: string): string {
     .replace(/'/g, '&apos;');
 }
 
+/** SVG <path>s for one rough.js drawable: outline (possibly dashed), solid fill or hachure lines. */
+function drawableToSvg(drawable: Drawable): string[] {
+  const o = drawable.options;
+  return drawable.sets.map((set) => {
+    const d = generator.opsToPath(set);
+    if (set.type === 'fillPath') {
+      return `<path d="${d}" stroke="none" fill="${escapeXml(o.fill ?? 'none')}"/>`;
+    }
+    if (set.type === 'fillSketch') {
+      const weight = o.fillWeight && o.fillWeight > 0 ? o.fillWeight : o.strokeWidth / 2;
+      return (
+        `<path d="${d}" stroke="${escapeXml(o.fill ?? 'none')}" stroke-width="${weight}" ` +
+        `fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+      );
+    }
+    const dash = o.strokeLineDash?.length ? ` stroke-dasharray="${o.strokeLineDash.join(' ')}"` : '';
+    return (
+      `<path d="${d}" stroke="${escapeXml(o.stroke)}" stroke-width="${o.strokeWidth}"${dash} ` +
+      `fill="none" stroke-linecap="round" stroke-linejoin="round"/>`
+    );
+  });
+}
+
 /** A standalone SVG document for the elements. */
 export function exportToSvg(elements: readonly WhiteboardElement[]): string {
   const b = exportBounds(elements);
@@ -57,12 +90,12 @@ export function exportToSvg(elements: readonly WhiteboardElement[]): string {
   for (const el of elements) {
     const inner: string[] = [];
     if (el.type === 'text') {
-      const centered = el.textAlign === 'center';
+      const anchor = el.textAlign === 'center' ? 'middle' : el.textAlign === 'right' ? 'end' : 'start';
       el.text.split('\n').forEach((line, i) => {
         inner.push(
-          `<text x="${centered ? el.width / 2 : 0}" y="${textLineTop(i, el.fontSize)}" ` +
+          `<text x="${textAnchorX(el.width, el.textAlign)}" y="${textLineTop(i, el.fontSize)}" ` +
             `font-size="${el.fontSize}" font-family="${escapeXml(fontFamily(el.sketchy))}" ` +
-            `fill="${escapeXml(el.strokeColor)}" text-anchor="${centered ? 'middle' : 'start'}" ` +
+            `fill="${escapeXml(el.strokeColor)}" text-anchor="${anchor}" ` +
             `dominant-baseline="text-before-edge" xml:space="preserve">${escapeXml(line)}</text>`,
         );
       });
@@ -72,16 +105,18 @@ export function exportToSvg(elements: readonly WhiteboardElement[]): string {
           `stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`,
       );
     } else {
-      for (const drawable of getDrawables(el)) {
-        for (const p of generator.toPaths(drawable)) {
-          inner.push(
-            `<path d="${p.d}" stroke="${escapeXml(p.stroke)}" stroke-width="${p.strokeWidth}" ` +
-              `fill="${escapeXml(p.fill ?? 'none')}" stroke-linecap="round" stroke-linejoin="round"/>`,
-          );
-        }
-      }
+      for (const drawable of getDrawables(el)) inner.push(...drawableToSvg(drawable));
     }
-    parts.push(`<g transform="translate(${el.x} ${el.y})">${inner.join('')}</g>`);
+    const transforms: string[] = [];
+    const angle = angleOf(el);
+    if (angle) {
+      const [cx, cy] = elementCenter(el);
+      transforms.push(`rotate(${(angle * 180) / Math.PI} ${cx} ${cy})`);
+    }
+    transforms.push(`translate(${el.x} ${el.y})`);
+    const alpha = alphaOf(el);
+    const opacity = alpha < 1 ? ` opacity="${alpha}"` : '';
+    parts.push(`<g transform="${transforms.join(' ')}"${opacity}>${inner.join('')}</g>`);
   }
 
   return (

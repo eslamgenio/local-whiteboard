@@ -1,11 +1,27 @@
 // Autosave (browser localStorage) and file save/open (.json boards and .excalidraw imports).
 
+import { FILL_STYLES, STROKE_STYLES, TEXT_ALIGNS, toArrowhead } from './elements';
 import { convertExcalidraw, isExcalidrawData } from './excalidraw';
 import { downloadBlob } from './exporters';
-import type { Binding, Point, Viewport, WhiteboardElement } from './types';
+import { bakeRotation, normalizeAngle } from './geometry';
+import type {
+  Arrowhead,
+  Binding,
+  FillStyle,
+  LinearElement,
+  Point,
+  StrokeStyle,
+  TextAlign,
+  Viewport,
+  WhiteboardElement,
+} from './types';
 
 export const FILE_TYPE = 'local-whiteboard';
-export const FILE_VERSION = 2;
+/**
+ * Version 3 added optional style fields (stroke/fill style, opacity, rotation, rounded corners,
+ * curves, arrowheads, text alignment) and images. Older versions load unchanged.
+ */
+export const FILE_VERSION = 3;
 export const STORAGE_KEY = 'local-whiteboard:scene';
 
 export interface LoadedScene {
@@ -36,6 +52,37 @@ export function groupIdsOf(v: unknown): { groupIds?: string[] } {
   return Array.isArray(v) && v.length > 0 && v.every(isStr) ? { groupIds: [...v] } : {};
 }
 
+/**
+ * The optional style fields every element may have (file version 3), validated.
+ * Defaults are left out so files stay small and older boards look the same.
+ */
+export function optionalStyleFields(r: Raw): {
+  strokeStyle?: StrokeStyle;
+  fillStyle?: FillStyle;
+  opacity?: number;
+  angle?: number;
+} {
+  const out: { strokeStyle?: StrokeStyle; fillStyle?: FillStyle; opacity?: number; angle?: number } = {};
+  if (STROKE_STYLES.includes(r.strokeStyle as StrokeStyle) && r.strokeStyle !== 'solid') {
+    out.strokeStyle = r.strokeStyle as StrokeStyle;
+  }
+  if (FILL_STYLES.includes(r.fillStyle as FillStyle) && r.fillStyle !== 'hachure') {
+    out.fillStyle = r.fillStyle as FillStyle;
+  }
+  if (isNum(r.opacity) && r.opacity < 100) out.opacity = Math.max(0, r.opacity);
+  if (isNum(r.angle)) {
+    const angle = normalizeAngle(r.angle);
+    if (angle) out.angle = angle;
+  }
+  return out;
+}
+
+/** Arrowhead field: a known name, explicit null, or undefined (missing or unknown = default). */
+function arrowheadField(v: unknown): Arrowhead | null | undefined {
+  if (v === null) return null;
+  return toArrowhead(v) ?? undefined;
+}
+
 function sanitizeElement(raw: unknown): WhiteboardElement | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const r = raw as Raw;
@@ -50,6 +97,7 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
     sketchy: r.sketchy !== false,
     seed: isNum(r.seed) && r.seed > 0 ? Math.floor(r.seed) : 1,
     ...groupIdsOf(r.groupIds),
+    ...optionalStyleFields(r),
   };
   switch (r.type) {
     case 'rectangle':
@@ -62,6 +110,7 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
         width: Math.abs(r.width),
         height: Math.abs(r.height),
         ...(isStr(r.boundTextId) ? { boundTextId: r.boundTextId } : {}),
+        ...(r.rounded === true && r.type !== 'ellipse' ? { rounded: true } : {}),
       };
     case 'line':
     case 'arrow':
@@ -69,13 +118,23 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
       if (!Array.isArray(r.points) || r.points.length === 0 || !r.points.every(isPoint)) return null;
       const start = binding(r.startBinding);
       const end = binding(r.endBinding);
-      return {
-        ...base,
+      const startArrowhead = arrowheadField(r.startArrowhead);
+      const endArrowhead = arrowheadField(r.endArrowhead);
+      const { angle, ...rest } = base;
+      const el: LinearElement = {
+        ...rest,
         type: r.type,
         points: r.points.map((p: Point): Point => [p[0], p[1]]),
         ...(start && r.type !== 'freedraw' ? { startBinding: start } : {}),
         ...(end && r.type !== 'freedraw' ? { endBinding: end } : {}),
       };
+      if (r.type !== 'freedraw') {
+        if (r.curved === true) el.curved = true;
+        if (startArrowhead !== undefined) el.startArrowhead = startArrowhead;
+        if (endArrowhead !== undefined) el.endArrowhead = endArrowhead;
+      }
+      // Lines keep no angle: a rotation (from hand-edited files) is applied to the points.
+      return bakeRotation(el, angle ?? 0);
     }
     case 'text':
       if (!isStr(r.text) || !isNum(r.fontSize) || !isNum(r.width) || !isNum(r.height)) return null;
@@ -86,7 +145,7 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
         fontSize: r.fontSize,
         width: r.width,
         height: r.height,
-        textAlign: r.textAlign === 'center' ? 'center' : 'left',
+        textAlign: TEXT_ALIGNS.includes(r.textAlign as TextAlign) ? (r.textAlign as TextAlign) : 'left',
         ...(isStr(r.containerId) ? { containerId: r.containerId } : {}),
         ...(isStr(r.originalText) ? { originalText: r.originalText } : {}),
       };
