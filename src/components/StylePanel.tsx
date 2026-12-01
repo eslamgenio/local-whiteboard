@@ -1,0 +1,192 @@
+import { changeStyle, deleteSelected, duplicateSelected } from '../actions';
+import { store, useAppState } from '../appStore';
+import type { Style, Tool, WhiteboardElement } from '../types';
+import { Icon } from './Icon';
+
+const STROKE_COLORS: [string, string][] = [
+  ['Black', '#1e1e1e'],
+  ['Red', '#e03131'],
+  ['Green', '#2f9e44'],
+  ['Blue', '#1971c2'],
+  ['Orange', '#f08c00'],
+  ['Purple', '#9c36b5'],
+];
+
+const FILL_COLORS: [string, string][] = [
+  ['None', 'transparent'],
+  ['Light red', '#ffc9c9'],
+  ['Light green', '#b2f2bb'],
+  ['Light blue', '#a5d8ff'],
+  ['Light yellow', '#ffec99'],
+  ['Light purple', '#eebefa'],
+];
+
+const STROKE_WIDTHS: [string, number][] = [
+  ['Thin', 1],
+  ['Bold', 2],
+  ['Extra bold', 4],
+];
+
+const FONT_SIZES: [string, number][] = [
+  ['S', 16],
+  ['M', 24],
+  ['L', 36],
+  ['XL', 48],
+];
+
+const DRAWING_TOOLS: Tool[] = ['rectangle', 'ellipse', 'arrow', 'line', 'freedraw', 'text'];
+
+/** The style shown in the panel: the first selected element's, or the default. */
+function currentStyle(selected: WhiteboardElement[], style: Style): Style {
+  const el = selected[0];
+  if (!el) return style;
+  return {
+    strokeColor: el.strokeColor,
+    fillColor: el.fillColor,
+    strokeWidth: el.strokeWidth,
+    sketchy: el.sketchy,
+    fontSize: el.type === 'text' ? el.fontSize : style.fontSize,
+  };
+}
+
+export function StylePanel() {
+  const { elements, selectedIds, tool, style } = useAppState();
+  const selected = elements.filter((el) => selectedIds.includes(el.id));
+  if (selected.length === 0 && !DRAWING_TOOLS.includes(tool)) return null;
+
+  const types = new Set<string>(selected.length > 0 ? selected.map((el) => el.type) : [tool]);
+  const showFill = types.has('rectangle') || types.has('ellipse');
+  const showFont = types.has('text');
+  const showWidth = [...types].some((t) => t !== 'text');
+  const current = currentStyle(selected, style);
+  const set = (patch: Partial<Style>) => changeStyle(store, patch);
+
+  return (
+    <div className="panel style-panel" aria-label="Style">
+      <fieldset>
+        <legend>Stroke</legend>
+        <div className="swatches">
+          {STROKE_COLORS.map(([name, color]) => (
+            <button
+              key={color}
+              type="button"
+              className={`swatch${current.strokeColor === color ? ' active' : ''}`}
+              style={{ background: color }}
+              aria-label={`Stroke ${name}`}
+              aria-pressed={current.strokeColor === color}
+              title={name}
+              onClick={() => set({ strokeColor: color })}
+            />
+          ))}
+        </div>
+      </fieldset>
+
+      {showFill && (
+        <fieldset>
+          <legend>Background</legend>
+          <div className="swatches">
+            {FILL_COLORS.map(([name, color]) => (
+              <button
+                key={color}
+                type="button"
+                className={`swatch${color === 'transparent' ? ' swatch-none' : ''}${current.fillColor === color ? ' active' : ''}`}
+                style={color === 'transparent' ? undefined : { background: color }}
+                aria-label={`Background ${name}`}
+                aria-pressed={current.fillColor === color}
+                title={name}
+                onClick={() => set({ fillColor: color })}
+              />
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {showWidth && (
+        <fieldset>
+          <legend>Stroke width</legend>
+          <div className="segmented">
+            {STROKE_WIDTHS.map(([name, width]) => (
+              <button
+                key={width}
+                type="button"
+                className={current.strokeWidth === width ? 'active' : ''}
+                aria-label={`Stroke width ${name}`}
+                aria-pressed={current.strokeWidth === width}
+                title={name}
+                onClick={() => set({ strokeWidth: width })}
+              >
+                <span className="width-sample" style={{ height: width + 1 }} />
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      {showFont && (
+        <fieldset>
+          <legend>Font size</legend>
+          <div className="segmented">
+            {FONT_SIZES.map(([name, size]) => (
+              <button
+                key={size}
+                type="button"
+                className={current.fontSize === size ? 'active' : ''}
+                aria-label={`Font size ${name}`}
+                aria-pressed={current.fontSize === size}
+                onClick={() => set({ fontSize: size })}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
+      <fieldset>
+        <legend>Look</legend>
+        <div className="segmented">
+          <button
+            type="button"
+            className={current.sketchy ? 'active' : ''}
+            aria-pressed={current.sketchy}
+            onClick={() => set({ sketchy: true })}
+          >
+            Sketchy
+          </button>
+          <button
+            type="button"
+            className={!current.sketchy ? 'active' : ''}
+            aria-pressed={!current.sketchy}
+            onClick={() => set({ sketchy: false })}
+          >
+            Clean
+          </button>
+        </div>
+      </fieldset>
+
+      {selected.length > 0 && (
+        <fieldset>
+          <legend>Actions</legend>
+          <div className="segmented">
+            <button
+              type="button"
+              aria-label="Duplicate"
+              title="Duplicate (Ctrl+D)"
+              onClick={() => duplicateSelected(store)}
+            >
+              <Icon name="copy" size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="Delete"
+              title="Delete (Del)"
+              onClick={() => deleteSelected(store)}
+            >
+              <Icon name="trash" size={16} />
+            </button>
+          </div>
+        </fieldset>
+      )}
+    </div>
+  );
+}
