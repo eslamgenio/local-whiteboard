@@ -28,3 +28,6 @@ test-results
 playwright-report
 
 dist-e2e
+
+# Local board data
+/boards/
