@@ -4,7 +4,8 @@
 /** A 2D point as [x, y]. */
 export type Point = [number, number];
 
-export type Tool = 'select' | 'hand' | 'rectangle' | 'ellipse' | 'line' | 'arrow' | 'freedraw' | 'text';
+export type Tool =
+  'select' | 'hand' | 'rectangle' | 'diamond' | 'ellipse' | 'arrow' | 'line' | 'freedraw' | 'text' | 'eraser';
 
 /** Style applied to newly created elements (and to the selection when changed). */
 export interface Style {
@@ -30,25 +31,43 @@ interface BaseElement {
   seed: number;
 }
 
+/** Shapes that can hold a text label and that arrows can attach to. */
+export type ShapeType = 'rectangle' | 'diamond' | 'ellipse';
+
 export interface ShapeElement extends BaseElement {
-  type: 'rectangle' | 'ellipse';
+  type: ShapeType;
   width: number;
   height: number;
+  /** Id of the text element shown inside this shape, if any. */
+  boundTextId?: string;
+}
+
+/** An arrow/line end attached to a shape. The end follows the shape when it moves. */
+export interface Binding {
+  elementId: string;
 }
 
 export interface LinearElement extends BaseElement {
   type: 'line' | 'arrow' | 'freedraw';
   /** Points relative to (x, y). The first point is always [0, 0]. */
   points: Point[];
+  startBinding?: Binding;
+  endBinding?: Binding;
 }
 
 export interface TextElement extends BaseElement {
   type: 'text';
+  /** What is drawn. For text inside a shape this is the word-wrapped version. */
   text: string;
   fontSize: number;
   /** Measured size of the text block, cached for hit-testing and selection. */
   width: number;
   height: number;
+  textAlign?: 'left' | 'center';
+  /** Set when this text is the label of a shape. */
+  containerId?: string;
+  /** For labels: the text as typed, before wrapping to the shape's width. */
+  originalText?: string;
 }
 
 export type WhiteboardElement = ShapeElement | LinearElement | TextElement;
@@ -82,4 +101,6 @@ export interface TextEditing {
   fontSize: number;
   color: string;
   sketchy: boolean;
+  /** Set when editing the label of a shape. */
+  containerId?: string;
 }

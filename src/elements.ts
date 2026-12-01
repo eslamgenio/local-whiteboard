@@ -1,4 +1,4 @@
-// Creating and copying elements.
+// Creating and restyling elements.
 
 import { measureText } from './text';
 import type { ElementType, Point, Style, TextElement, WhiteboardElement } from './types';
@@ -30,7 +30,7 @@ export function createElement(
     sketchy: style.sketchy,
     seed: newSeed(),
   };
-  if (type === 'rectangle' || type === 'ellipse') {
+  if (type === 'rectangle' || type === 'ellipse' || type === 'diamond') {
     return { ...base, type, width: 0, height: 0 };
   }
   return { ...base, type, points: [[0, 0]] };
@@ -43,8 +43,9 @@ export function createTextElement(
   fontSize: number,
   color: string,
   sketchy: boolean,
+  containerId?: string,
 ): TextElement {
-  return {
+  const el: TextElement = {
     id,
     type: 'text',
     x: at[0],
@@ -56,16 +57,16 @@ export function createTextElement(
     strokeWidth: 1,
     sketchy,
     seed: newSeed(),
+    textAlign: 'left',
     ...measureText(text, fontSize, sketchy),
   };
-}
-
-/** Copies with new ids, shifted by `offset` world units. */
-export function duplicateElements(
-  elements: readonly WhiteboardElement[],
-  offset: number,
-): WhiteboardElement[] {
-  return elements.map((el) => ({ ...el, id: newId(), x: el.x + offset, y: el.y + offset }));
+  if (containerId) {
+    // Position and wrapping are filled in by normalizeScene (scene.ts).
+    el.containerId = containerId;
+    el.originalText = text;
+    el.textAlign = 'center';
+  }
+  return el;
 }
 
 /** Apply a style change to an element, keeping only fields that make sense for its type. */
@@ -73,13 +74,16 @@ export function applyStyle(el: WhiteboardElement, patch: Partial<Style>): Whiteb
   const next: WhiteboardElement = { ...el };
   if (patch.strokeColor !== undefined) next.strokeColor = patch.strokeColor;
   if (patch.strokeWidth !== undefined && next.type !== 'text') next.strokeWidth = patch.strokeWidth;
-  if (patch.fillColor !== undefined && (next.type === 'rectangle' || next.type === 'ellipse')) {
+  if (
+    patch.fillColor !== undefined &&
+    (next.type === 'rectangle' || next.type === 'ellipse' || next.type === 'diamond')
+  ) {
     next.fillColor = patch.fillColor;
   }
   if (patch.sketchy !== undefined) next.sketchy = patch.sketchy;
   if (next.type === 'text') {
     if (patch.fontSize !== undefined) next.fontSize = patch.fontSize;
-    if (patch.fontSize !== undefined || patch.sketchy !== undefined) {
+    if (!next.containerId && (patch.fontSize !== undefined || patch.sketchy !== undefined)) {
       Object.assign(next, measureText(next.text, next.fontSize, next.sketchy));
     }
   }

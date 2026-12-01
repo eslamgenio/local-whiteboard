@@ -4,16 +4,23 @@
 // - `setElements` changes the board *temporarily* (e.g. while dragging).
 // - `commit` turns the current board into a history step (one Ctrl+Z each).
 // - `revert` throws away temporary changes and goes back to the last commit.
+// Every change passes through normalizeScene, which keeps labels inside their
+// shapes and attached arrows connected.
 
-import type { Bounds, Style, TextEditing, Tool, Viewport, WhiteboardElement } from './types';
+import { normalizeScene } from './scene';
+import type { Bounds, Point, Style, TextEditing, Tool, Viewport, WhiteboardElement } from './types';
 
 export interface AppState {
   elements: readonly WhiteboardElement[];
   selectedIds: readonly string[];
   viewport: Viewport;
   tool: Tool;
+  /** Keep the current drawing tool after drawing (instead of going back to Select). */
+  toolLocked: boolean;
   style: Style;
   selectionBox: Bounds | null;
+  /** Shape highlighted because an arrow end would attach to it. */
+  bindingHighlightId: string | null;
   editingText: TextEditing | null;
   message: string | null;
   canUndo: boolean;
@@ -40,16 +47,20 @@ export class Store {
   private past: (readonly WhiteboardElement[])[] = [];
   private future: (readonly WhiteboardElement[])[] = [];
   private listeners = new Set<Listener>();
+  /** Last pointer position over the canvas (screen px). Not part of state: changes too often. */
+  pointerScreen: Point | null = null;
 
   constructor(initial?: { elements?: readonly WhiteboardElement[]; viewport?: Viewport }) {
-    this.committed = initial?.elements ?? [];
+    this.committed = normalizeScene(initial?.elements ?? []);
     this.state = {
       elements: this.committed,
       selectedIds: [],
       viewport: initial?.viewport ?? DEFAULT_VIEWPORT,
       tool: 'select',
+      toolLocked: false,
       style: DEFAULT_STYLE,
       selectionBox: null,
+      bindingHighlightId: null,
       editingText: null,
       message: null,
       canUndo: false,
@@ -81,21 +92,21 @@ export class Store {
   }
 
   setElements(elements: readonly WhiteboardElement[]): void {
-    this.set({ elements });
+    this.set({ elements: normalizeScene(elements) });
   }
 
   /** Record the current (or given) elements as one undoable step. */
   commit(elements?: readonly WhiteboardElement[]): void {
-    const next = elements ?? this.state.elements;
+    const next = elements ? normalizeScene(elements) : this.state.elements;
     if (next === this.committed) {
-      if (elements) this.set({ elements });
+      if (elements) this.set({ elements: next });
       return;
     }
     this.past.push(this.committed);
     if (this.past.length > HISTORY_LIMIT) this.past.shift();
     this.future = [];
     this.committed = next;
-    this.set({ elements: next });
+    this.set({ elements: next, selectedIds: this.keepExisting(next) });
   }
 
   revert(): void {
@@ -135,12 +146,20 @@ export class Store {
     this.set({ tool, selectedIds: tool === 'select' ? this.state.selectedIds : [] });
   }
 
+  setToolLocked(toolLocked: boolean): void {
+    this.set({ toolLocked });
+  }
+
   setStyle(patch: Partial<Style>): void {
     this.set({ style: { ...this.state.style, ...patch } });
   }
 
   setSelectionBox(selectionBox: Bounds | null): void {
     this.set({ selectionBox });
+  }
+
+  setBindingHighlight(bindingHighlightId: string | null): void {
+    if (bindingHighlightId !== this.state.bindingHighlightId) this.set({ bindingHighlightId });
   }
 
   setEditingText(editingText: TextEditing | null): void {

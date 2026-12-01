@@ -4,11 +4,13 @@ import rough from 'roughjs';
 import {
   HANDLE_SIZE,
   HANDLES,
+  absolutePoints,
   boundsIntersect,
   expandBounds,
   getCommonBounds,
   getElementBounds,
   getHandlePoints,
+  isConnector,
   screenToWorld,
   selectionScreenBounds,
   worldToScreen,
@@ -73,6 +75,17 @@ export function getDrawables(el: WhiteboardElement): Drawable[] {
     case 'rectangle':
       result = [generator.rectangle(0, 0, el.width, el.height, roughOptions(el, true))];
       break;
+    case 'diamond': {
+      const { width: w, height: h } = el;
+      const corners: Point[] = [
+        [w / 2, 0],
+        [w, h / 2],
+        [w / 2, h],
+        [0, h / 2],
+      ];
+      result = [generator.polygon(corners, roughOptions(el, true))];
+      break;
+    }
     case 'ellipse':
       result = [generator.ellipse(el.width / 2, el.height / 2, el.width, el.height, roughOptions(el, true))];
       break;
@@ -123,8 +136,11 @@ export function drawElement(ctx: CanvasRenderingContext2D, rc: RoughCanvas, el: 
       ctx.font = fontString(el.fontSize, el.sketchy);
       ctx.fillStyle = el.strokeColor;
       ctx.textBaseline = 'top';
+      const centered = el.textAlign === 'center';
+      ctx.textAlign = centered ? 'center' : 'left';
+      const x = centered ? el.width / 2 : 0;
       el.text.split('\n').forEach((line, i) => {
-        ctx.fillText(line, 0, textLineTop(i, el.fontSize));
+        ctx.fillText(line, x, textLineTop(i, el.fontSize));
       });
       break;
     }
@@ -158,6 +174,8 @@ export interface RenderOptions {
   dpr: number;
   selectedIds?: readonly string[];
   selectionBox?: Bounds | null;
+  /** Shape to highlight because an arrow end would attach to it. */
+  bindingHighlightId?: string | null;
   /** Element not to draw (e.g. text currently in the editor). */
   hiddenId?: string | null;
   background?: string | null;
@@ -194,6 +212,20 @@ export function renderScene(
 
   // Screen space: selection UI should stay the same size at any zoom.
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (opts.bindingHighlightId) {
+    const target = elements.find((el) => el.id === opts.bindingHighlightId);
+    if (target) {
+      const b = selectionScreenBounds(getElementBounds(target), v);
+      ctx.strokeStyle = 'rgba(74, 108, 247, 0.45)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.roundRect(b.minX - 2, b.minY - 2, b.maxX - b.minX + 4, b.maxY - b.minY + 4, 6);
+      ctx.stroke();
+    }
+  }
+
   const selected = elements.filter((el) => opts.selectedIds?.includes(el.id));
   if (selected.length > 0) drawSelection(ctx, selected, v);
 
@@ -212,6 +244,25 @@ export function renderScene(
 function drawSelection(ctx: CanvasRenderingContext2D, selected: WhiteboardElement[], v: Viewport): void {
   ctx.strokeStyle = SELECTION_COLOR;
   ctx.lineWidth = 1;
+
+  // A single line/arrow gets round handles on its two ends instead of a box.
+  const only = selected.length === 1 ? selected[0] : null;
+  if (only && isConnector(only)) {
+    const pts = absolutePoints(only);
+    ctx.setLineDash([4, 4]);
+    const b = selectionScreenBounds(getElementBounds(only), v);
+    ctx.strokeRect(b.minX, b.minY, b.maxX - b.minX, b.maxY - b.minY);
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ffffff';
+    for (const p of [pts[0], pts[pts.length - 1]]) {
+      const [x, y] = worldToScreen(p, v);
+      ctx.beginPath();
+      ctx.arc(x, y, HANDLE_SIZE / 2 + 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    return;
+  }
 
   if (selected.length > 1) {
     ctx.setLineDash([4, 4]);

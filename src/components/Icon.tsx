@@ -6,6 +6,16 @@ const PATHS: Record<string, ReactNode> = {
     <path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15" />
   ),
   rectangle: <rect x="4" y="5" width="16" height="14" rx="2" />,
+  diamond: <path d="M12 3l9 9-9 9-9-9z" />,
+  eraser: (
+    <path d="M7 21h10M5.5 14.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 20H8.5l-3-3a1.8 1.8 0 0 1 0-2.5zM9 11l6 6" />
+  ),
+  lock: <path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4" />,
+  unlock: <path d="M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2" />,
+  front: <path d="M8 8h12v12H8zM4 4h10v2M4 4v10h2" />,
+  back: <path d="M4 4h12v12H4zM20 10v10H10v-2M20 10h-2" />,
+  forward: <path d="M12 19V5M6 11l6-6 6 6" />,
+  backward: <path d="M12 5v14M6 13l6 6 6-6" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
   arrow: <path d="M5 19L19 5M10 5h9v9" />,
   line: <path d="M5 19L19 5" />,

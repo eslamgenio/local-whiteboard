@@ -1,70 +1,86 @@
-// Global keyboard shortcuts.
+// Global keyboard shortcuts, clipboard events and file drag-and-drop.
 
 import {
+  changeLayer,
   clearBoard,
   deleteSelected,
   duplicateSelected,
+  editShapeLabel,
   exportPng,
   nudgeSelected,
   openBoard,
+  openDroppedFile,
+  pasteText,
   redo,
   resetZoom,
   saveBoard,
   selectAll,
+  selectionAsClipboardText,
+  toggleToolLock,
   undo,
   zoomBy,
   zoomToFit,
 } from './actions';
+import { isShape } from './geometry';
 import type { Store } from './store';
 import type { Tool } from './types';
 
-/** Single-key tool shortcuts (letter and number), shown in the toolbar too. */
-export const TOOL_KEYS: Record<Tool, { letter: string; number: string }> = {
+/** Tool shortcuts (same keys as Excalidraw). */
+export const TOOL_KEYS: Record<Tool, { letter: string; number?: string }> = {
   select: { letter: 'v', number: '1' },
-  hand: { letter: 'h', number: '2' },
-  rectangle: { letter: 'r', number: '3' },
+  hand: { letter: 'h' },
+  rectangle: { letter: 'r', number: '2' },
+  diamond: { letter: 'd', number: '3' },
   ellipse: { letter: 'o', number: '4' },
   arrow: { letter: 'a', number: '5' },
   line: { letter: 'l', number: '6' },
   freedraw: { letter: 'p', number: '7' },
   text: { letter: 't', number: '8' },
+  eraser: { letter: 'e', number: '0' },
 };
 
 export const SHORTCUT_HELP: [string, string][] = [
   ['V / 1', 'Select'],
-  ['H / 2  or hold Space', 'Pan (hand)'],
-  ['R / 3', 'Rectangle'],
+  ['H  or hold Space', 'Pan (hand)'],
+  ['R / 2', 'Rectangle'],
+  ['D / 3', 'Diamond'],
   ['O / 4', 'Ellipse'],
   ['A / 5', 'Arrow'],
   ['L / 6', 'Line'],
   ['P / 7', 'Pen (freehand)'],
   ['T / 8  or double-click', 'Text'],
+  ['E / 0', 'Eraser'],
+  ['Q', 'Lock tool (keep drawing)'],
+  ['Double-click shape / Enter', 'Type text inside a shape'],
   ['Shift while drawing', 'Square / circle / 45° lines'],
   ['Shift + click', 'Add to / remove from selection'],
+  ['Ctrl + C / X / V', 'Copy / cut / paste (also from Excalidraw)'],
   ['Ctrl + A', 'Select all'],
   ['Ctrl + D', 'Duplicate'],
   ['Delete / Backspace', 'Delete selection'],
   ['Arrow keys (+ Shift)', 'Nudge 1px (10px)'],
+  ['Ctrl + ] / [', 'Bring forward / send backward'],
+  ['Ctrl + Shift + ] / [', 'Bring to front / send to back'],
   ['Ctrl + Z', 'Undo'],
   ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
   ['Ctrl + wheel, Ctrl + = / -', 'Zoom'],
   ['Ctrl + 0', 'Reset zoom to 100%'],
   ['Shift + 1', 'Zoom to fit'],
   ['Ctrl + S / Ctrl + Shift + S', 'Save / Save as'],
-  ['Ctrl + O', 'Open'],
+  ['Ctrl + O  or drop a file', 'Open (.json or .excalidraw)'],
   ['Ctrl + Shift + E', 'Export PNG'],
   ['Ctrl + Delete', 'Clear board'],
   ['Escape', 'Deselect / cancel'],
 ];
 
-function isTyping(e: KeyboardEvent): boolean {
-  const t = e.target as HTMLElement | null;
+function isTyping(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
 }
 
 export function attachShortcuts(store: Store): () => void {
   function onKeyDown(e: KeyboardEvent): void {
-    if (isTyping(e) || store.getState().editingText) return;
+    if (isTyping(e.target) || store.getState().editingText) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
 
@@ -85,7 +101,10 @@ export function attachShortcuts(store: Store): () => void {
       if (key === '=' || key === '+') return run(() => zoomBy(store, 1.2));
       if (key === '-') return run(() => zoomBy(store, 1 / 1.2));
       if (key === 'delete') return run(() => clearBoard(store));
-      return;
+      // e.code is layout-independent; with Shift, "]" may arrive as "}".
+      if (e.code === 'BracketRight') return run(() => changeLayer(store, e.shiftKey ? 'front' : 'forward'));
+      if (e.code === 'BracketLeft') return run(() => changeLayer(store, e.shiftKey ? 'back' : 'backward'));
+      return; // let Ctrl+C / X / V reach the clipboard events below
     }
     if (e.altKey) return;
 
@@ -97,6 +116,12 @@ export function attachShortcuts(store: Store): () => void {
       store.setTool('select');
       return;
     }
+    if (key === 'enter') {
+      const { elements, selectedIds } = store.getState();
+      const only = selectedIds.length === 1 ? elements.find((el) => el.id === selectedIds[0]) : undefined;
+      if (only && isShape(only)) return run(() => editShapeLabel(store, only));
+      return;
+    }
 
     const step = e.shiftKey ? 10 : 1;
     if (key === 'arrowleft') return run(() => nudgeSelected(store, -step, 0));
@@ -105,11 +130,59 @@ export function attachShortcuts(store: Store): () => void {
     if (key === 'arrowdown') return run(() => nudgeSelected(store, 0, step));
 
     if (e.shiftKey) return;
-    for (const [tool, keys] of Object.entries(TOOL_KEYS) as [Tool, { letter: string; number: string }][]) {
+    if (key === 'q') return run(() => toggleToolLock(store));
+    for (const [tool, keys] of Object.entries(TOOL_KEYS) as [Tool, { letter: string; number?: string }][]) {
       if (key === keys.letter || key === keys.number) return run(() => store.setTool(tool));
     }
   }
 
+  // Clipboard: the copy/cut/paste events give direct clipboard access without permission prompts.
+  function onCopy(e: ClipboardEvent): void {
+    if (isTyping(e.target) || store.getState().editingText) return;
+    const text = selectionAsClipboardText(store);
+    if (!text || !e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData('text/plain', text);
+  }
+
+  function onCut(e: ClipboardEvent): void {
+    onCopy(e);
+    if (e.defaultPrevented) deleteSelected(store);
+  }
+
+  function onPaste(e: ClipboardEvent): void {
+    if (isTyping(e.target) || store.getState().editingText || !e.clipboardData) return;
+    const text = e.clipboardData.getData('text/plain');
+    if (text) {
+      e.preventDefault();
+      pasteText(store, text);
+    }
+  }
+
+  // Drop a .json / .excalidraw file anywhere to open it.
+  function onDragOver(e: DragEvent): void {
+    if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+  }
+
+  function onDrop(e: DragEvent): void {
+    const file = e.dataTransfer?.files[0];
+    if (!file) return;
+    e.preventDefault();
+    void openDroppedFile(store, file);
+  }
+
   window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
+  window.addEventListener('copy', onCopy);
+  window.addEventListener('cut', onCut);
+  window.addEventListener('paste', onPaste);
+  window.addEventListener('dragover', onDragOver);
+  window.addEventListener('drop', onDrop);
+  return () => {
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('copy', onCopy);
+    window.removeEventListener('cut', onCut);
+    window.removeEventListener('paste', onPaste);
+    window.removeEventListener('dragover', onDragOver);
+    window.removeEventListener('drop', onDrop);
+  };
 }

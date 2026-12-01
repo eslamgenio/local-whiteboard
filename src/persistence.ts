@@ -1,15 +1,18 @@
-// Autosave (browser localStorage) and .json file save/open.
+// Autosave (browser localStorage) and file save/open (.json boards and .excalidraw imports).
 
+import { convertExcalidraw, isExcalidrawData } from './excalidraw';
 import { downloadBlob } from './exporters';
-import type { Point, Viewport, WhiteboardElement } from './types';
+import type { Binding, Point, Viewport, WhiteboardElement } from './types';
 
 export const FILE_TYPE = 'local-whiteboard';
-export const FILE_VERSION = 1;
+export const FILE_VERSION = 2;
 export const STORAGE_KEY = 'local-whiteboard:scene';
 
 export interface LoadedScene {
   elements: WhiteboardElement[];
   viewport?: Viewport;
+  /** Things that could not be imported exactly (e.g. from Excalidraw files). */
+  warnings: string[];
 }
 
 export function serializeScene(elements: readonly WhiteboardElement[], viewport?: Viewport): string {
@@ -23,6 +26,10 @@ type Raw = Record<string, unknown>;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isStr = (v: unknown): v is string => typeof v === 'string';
 const isPoint = (v: unknown): v is Point => Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]);
+const binding = (v: unknown): Binding | undefined =>
+  typeof v === 'object' && v !== null && isStr((v as Raw).elementId)
+    ? { elementId: (v as Raw).elementId as string }
+    : undefined;
 
 function sanitizeElement(raw: unknown): WhiteboardElement | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -41,16 +48,42 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
   switch (r.type) {
     case 'rectangle':
     case 'ellipse':
+    case 'diamond':
       if (!isNum(r.width) || !isNum(r.height)) return null;
-      return { ...base, type: r.type, width: Math.abs(r.width), height: Math.abs(r.height) };
+      return {
+        ...base,
+        type: r.type,
+        width: Math.abs(r.width),
+        height: Math.abs(r.height),
+        ...(isStr(r.boundTextId) ? { boundTextId: r.boundTextId } : {}),
+      };
     case 'line':
     case 'arrow':
-    case 'freedraw':
+    case 'freedraw': {
       if (!Array.isArray(r.points) || r.points.length === 0 || !r.points.every(isPoint)) return null;
-      return { ...base, type: r.type, points: r.points.map((p: Point): Point => [p[0], p[1]]) };
+      const start = binding(r.startBinding);
+      const end = binding(r.endBinding);
+      return {
+        ...base,
+        type: r.type,
+        points: r.points.map((p: Point): Point => [p[0], p[1]]),
+        ...(start && r.type !== 'freedraw' ? { startBinding: start } : {}),
+        ...(end && r.type !== 'freedraw' ? { endBinding: end } : {}),
+      };
+    }
     case 'text':
       if (!isStr(r.text) || !isNum(r.fontSize) || !isNum(r.width) || !isNum(r.height)) return null;
-      return { ...base, type: 'text', text: r.text, fontSize: r.fontSize, width: r.width, height: r.height };
+      return {
+        ...base,
+        type: 'text',
+        text: r.text,
+        fontSize: r.fontSize,
+        width: r.width,
+        height: r.height,
+        textAlign: r.textAlign === 'center' ? 'center' : 'left',
+        ...(isStr(r.containerId) ? { containerId: r.containerId } : {}),
+        ...(isStr(r.originalText) ? { originalText: r.originalText } : {}),
+      };
     default:
       return null;
   }
@@ -63,6 +96,17 @@ function sanitizeViewport(raw: unknown): Viewport | undefined {
   return { offsetX: r.offsetX, offsetY: r.offsetY, zoom: r.zoom };
 }
 
+/** Parse our board format from already-decoded JSON. Returns null if it isn't one. */
+export function sceneFromData(data: unknown): LoadedScene | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const d = data as Raw;
+  if (isExcalidrawData(d)) return { ...convertExcalidraw(d), viewport: undefined };
+  if (d.type !== FILE_TYPE && d.type !== `${FILE_TYPE}/clipboard`) return null;
+  if (!Array.isArray(d.elements)) return null;
+  const elements = d.elements.map(sanitizeElement).filter((e): e is WhiteboardElement => e !== null);
+  return { elements, viewport: sanitizeViewport(d.viewport), warnings: [] };
+}
+
 /** Parse file/storage text. Throws a readable Error if it isn't a board. */
 export function parseScene(text: string): LoadedScene {
   let data: unknown;
@@ -71,13 +115,9 @@ export function parseScene(text: string): LoadedScene {
   } catch {
     throw new Error('This file is not valid JSON.');
   }
-  if (typeof data !== 'object' || data === null || (data as Raw).type !== FILE_TYPE) {
-    throw new Error('This is not a Local Whiteboard file.');
-  }
-  const d = data as Raw;
-  if (!Array.isArray(d.elements)) throw new Error('The file has no elements list.');
-  const elements = d.elements.map(sanitizeElement).filter((e): e is WhiteboardElement => e !== null);
-  return { elements, viewport: sanitizeViewport(d.viewport) };
+  const scene = sceneFromData(data);
+  if (!scene) throw new Error('This is not a Local Whiteboard or Excalidraw file.');
+  return scene;
 }
 
 // ---------- Autosave ----------
@@ -117,7 +157,13 @@ interface FilePickerWindow {
   showOpenFilePicker?: (opts: unknown) => Promise<PickedFileHandle[]>;
 }
 
-const PICKER_TYPES = [{ description: 'Local Whiteboard board', accept: { 'application/json': ['.json'] } }];
+const SAVE_TYPES = [{ description: 'Local Whiteboard board', accept: { 'application/json': ['.json'] } }];
+const OPEN_TYPES = [
+  {
+    description: 'Boards (Local Whiteboard, Excalidraw)',
+    accept: { 'application/json': ['.json', '.excalidraw'] },
+  },
+];
 
 let currentHandle: PickedFileHandle | null = null;
 
@@ -143,7 +189,7 @@ export async function saveToFile(
       if (!currentHandle || saveAs) {
         currentHandle = await w.showSaveFilePicker({
           suggestedName: 'board.whiteboard.json',
-          types: PICKER_TYPES,
+          types: SAVE_TYPES,
         });
       }
       const writable = await currentHandle.createWritable();
@@ -164,9 +210,11 @@ export async function openFromFile(): Promise<LoadedScene | null> {
   const w = pickerWindow();
   if (typeof w.showOpenFilePicker === 'function') {
     try {
-      const [handle] = await w.showOpenFilePicker({ types: PICKER_TYPES, multiple: false });
-      const scene = parseScene(await (await handle.getFile()).text());
-      currentHandle = handle;
+      const [handle] = await w.showOpenFilePicker({ types: OPEN_TYPES, multiple: false });
+      const file = await handle.getFile();
+      const scene = parseScene(await file.text());
+      // Only our own format can be saved back in place; imports get "Save as" on first save.
+      currentHandle = file.name.endsWith('.excalidraw') ? null : handle;
       return scene;
     } catch (e) {
       if (isAbort(e)) return null;
@@ -175,6 +223,11 @@ export async function openFromFile(): Promise<LoadedScene | null> {
   }
   const file = await pickFileWithInput();
   if (!file) return null;
+  return openFile(file);
+}
+
+/** Load a dropped or picked File. */
+export async function openFile(file: File): Promise<LoadedScene> {
   currentHandle = null;
   return parseScene(await file.text());
 }
@@ -183,7 +236,7 @@ function pickFileWithInput(): Promise<File | null> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.json,application/json';
+    input.accept = '.json,.excalidraw,application/json';
     input.addEventListener('change', () => resolve(input.files?.[0] ?? null));
     input.addEventListener('cancel', () => resolve(null));
     input.click();

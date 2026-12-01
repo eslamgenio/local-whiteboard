@@ -1,4 +1,4 @@
-import { changeStyle, deleteSelected, duplicateSelected } from '../actions';
+import { changeLayer, changeStyle, deleteSelected, duplicateSelected } from '../actions';
 import { store, useAppState } from '../appStore';
 import type { Style, Tool, WhiteboardElement } from '../types';
 import { Icon } from './Icon';
@@ -34,18 +34,24 @@ const FONT_SIZES: [string, number][] = [
   ['XL', 48],
 ];
 
-const DRAWING_TOOLS: Tool[] = ['rectangle', 'ellipse', 'arrow', 'line', 'freedraw', 'text'];
+const DRAWING_TOOLS: Tool[] = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freedraw', 'text'];
 
 /** The style shown in the panel: the first selected element's, or the default. */
-function currentStyle(selected: WhiteboardElement[], style: Style): Style {
+function currentStyle(
+  selected: WhiteboardElement[],
+  style: Style,
+  elements: readonly WhiteboardElement[],
+): Style {
   const el = selected[0];
   if (!el) return style;
+  const labelId = el.type !== 'text' && 'boundTextId' in el ? el.boundTextId : undefined;
+  const label = labelId ? elements.find((x) => x.id === labelId) : undefined;
   return {
     strokeColor: el.strokeColor,
     fillColor: el.fillColor,
     strokeWidth: el.strokeWidth,
     sketchy: el.sketchy,
-    fontSize: el.type === 'text' ? el.fontSize : style.fontSize,
+    fontSize: el.type === 'text' ? el.fontSize : label?.type === 'text' ? label.fontSize : style.fontSize,
   };
 }
 
@@ -55,10 +61,11 @@ export function StylePanel() {
   if (selected.length === 0 && !DRAWING_TOOLS.includes(tool)) return null;
 
   const types = new Set<string>(selected.length > 0 ? selected.map((el) => el.type) : [tool]);
-  const showFill = types.has('rectangle') || types.has('ellipse');
-  const showFont = types.has('text');
+  const showFill = types.has('rectangle') || types.has('ellipse') || types.has('diamond');
+  const hasLabel = selected.some((el) => 'boundTextId' in el && el.boundTextId);
+  const showFont = types.has('text') || hasLabel;
   const showWidth = [...types].some((t) => t !== 'text');
-  const current = currentStyle(selected, style);
+  const current = currentStyle(selected, style, elements);
   const set = (patch: Partial<Style>) => changeStyle(store, patch);
 
   return (
@@ -183,6 +190,46 @@ export function StylePanel() {
               onClick={() => deleteSelected(store)}
             >
               <Icon name="trash" size={16} />
+            </button>
+          </div>
+        </fieldset>
+      )}
+
+      {selected.length > 0 && (
+        <fieldset>
+          <legend>Layers</legend>
+          <div className="segmented">
+            <button
+              type="button"
+              aria-label="Send to back"
+              title="Send to back (Ctrl+Shift+[)"
+              onClick={() => changeLayer(store, 'back')}
+            >
+              <Icon name="back" size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="Send backward"
+              title="Send backward (Ctrl+[)"
+              onClick={() => changeLayer(store, 'backward')}
+            >
+              <Icon name="backward" size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="Bring forward"
+              title="Bring forward (Ctrl+])"
+              onClick={() => changeLayer(store, 'forward')}
+            >
+              <Icon name="forward" size={16} />
+            </button>
+            <button
+              type="button"
+              aria-label="Bring to front"
+              title="Bring to front (Ctrl+Shift+])"
+              onClick={() => changeLayer(store, 'front')}
+            >
+              <Icon name="front" size={16} />
             </button>
           </div>
         </fieldset>

@@ -1,15 +1,21 @@
 // Mouse/pen/touch handling on the canvas: a small state machine of "gestures".
 
-import { commitTextEditing, startTextEditing } from './actions';
+import { commitTextEditing, editShapeLabel, finishDrawing, startTextEditing } from './actions';
 import { createElement, newId } from './elements';
 import {
   HIT_TOLERANCE,
+  absolutePoints,
   boundsContains,
   boundsFromPoints,
+  getBindableShapeAt,
   getCommonBounds,
   getElementAt,
   getElementBounds,
+  getEndpointAt,
   getHandleAt,
+  isBoundText,
+  isConnector,
+  isShape,
   mapElementsToBounds,
   resizeBounds,
   screenToWorld,
@@ -17,12 +23,19 @@ import {
   zoomAt,
 } from './geometry';
 import type { Store } from './store';
-import type { Bounds, Handle, Point, Tool, Viewport, WhiteboardElement } from './types';
+import type { Bounds, Handle, LinearElement, Point, Tool, Viewport, WhiteboardElement } from './types';
 
 type Gesture =
   | { kind: 'none' }
   | { kind: 'pan'; startScreen: Point; startViewport: Viewport }
-  | { kind: 'create'; id: string; start: Point }
+  | {
+      kind: 'create';
+      id: string;
+      start: Point;
+      startScreen: Point;
+      lastScreen: Point;
+      startShapeId: string | null;
+    }
   | { kind: 'freedraw'; id: string; lastScreen: Point }
   | {
       kind: 'move';
@@ -40,7 +53,11 @@ type Gesture =
       startBounds: Bounds;
       startElements: WhiteboardElement[];
     }
-  | { kind: 'box'; start: Point; baseSelection: readonly string[] };
+  | { kind: 'endpoint'; id: string; which: 0 | 1 }
+  | { kind: 'box'; start: Point; baseSelection: readonly string[] }
+  | { kind: 'erase'; lastWorld: Point; erased: number }
+  /** Text tool: the editor opens on pointer-up, after the browser's own click handling. */
+  | { kind: 'text'; world: Point };
 
 const RESIZE_CURSORS: Record<Handle, string> = {
   nw: 'nwse-resize',
@@ -57,20 +74,36 @@ const TOOL_CURSORS: Partial<Record<Tool, string>> = {
   hand: 'grab',
   text: 'text',
   rectangle: 'crosshair',
+  diamond: 'crosshair',
   ellipse: 'crosshair',
   line: 'crosshair',
   arrow: 'crosshair',
   freedraw: 'crosshair',
+  eraser: 'crosshair',
 };
 
-/** Minimum drag distance (screen px) before a click becomes a move. */
+/** Minimum drag distance (screen px) before a click becomes a move / a shape. */
 const DRAG_THRESHOLD = 3;
+/** How far outside a shape (screen px) an arrow end still attaches to it. */
+const BIND_DISTANCE = 10;
 
 function replaceById(
   elements: readonly WhiteboardElement[],
   updates: Map<string, WhiteboardElement>,
 ): WhiteboardElement[] {
   return elements.map((el) => updates.get(el.id) ?? el);
+}
+
+/** Copy of a line/arrow with one end (0 = start, 1 = end) moved and (un)attached. */
+function withEndpoint(el: LinearElement, which: 0 | 1, p: Point, shapeId: string | null): LinearElement {
+  const pts = absolutePoints(el);
+  pts[which === 0 ? 0 : pts.length - 1] = p;
+  const [ox, oy] = pts[0];
+  const next: LinearElement = { ...el, x: ox, y: oy, points: pts.map(([x, y]): Point => [x - ox, y - oy]) };
+  const key = which === 0 ? 'startBinding' : 'endBinding';
+  if (shapeId) next[key] = { elementId: shapeId };
+  else delete next[key];
+  return next;
 }
 
 /** Wire up all pointer/wheel/keyboard canvas interactions. Returns a cleanup function. */
@@ -84,6 +117,18 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
   };
   const toWorld = (screen: Point): Point => screenToWorld(screen, store.getState().viewport);
   const tolerance = () => HIT_TOLERANCE / store.getState().viewport.zoom;
+  const bindDistance = () => BIND_DISTANCE / store.getState().viewport.zoom;
+
+  function selectedElements(): WhiteboardElement[] {
+    const s = store.getState();
+    return s.elements.filter((el) => s.selectedIds.includes(el.id));
+  }
+
+  /** The single selected line/arrow, if that is the whole selection. */
+  function singleConnector(): LinearElement | null {
+    const sel = selectedElements();
+    return sel.length === 1 && isConnector(sel[0]) ? sel[0] : null;
+  }
 
   function updateCursor(screen: Point | null): void {
     const s = store.getState();
@@ -91,11 +136,32 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     if (spaceDown) return void (canvas.style.cursor = 'grab');
     if (s.tool !== 'select') return void (canvas.style.cursor = TOOL_CURSORS[s.tool] ?? 'default');
     if (!screen) return void (canvas.style.cursor = 'default');
-    const selected = s.elements.filter((el) => s.selectedIds.includes(el.id));
-    const group = getCommonBounds(selected);
+    const connector = singleConnector();
+    if (connector && getEndpointAt(screen, connector, s.viewport) !== null) {
+      return void (canvas.style.cursor = 'pointer');
+    }
+    const group = connector ? null : getCommonBounds(selectedElements());
     const handle = group ? getHandleAt(screen, group, s.viewport) : null;
     if (handle) return void (canvas.style.cursor = RESIZE_CURSORS[handle]);
     canvas.style.cursor = getElementAt(s.elements, toWorld(screen), tolerance()) ? 'move' : 'default';
+  }
+
+  /** Erase whatever is under the segment from `from` to `to` (sampled, so fast drags work). */
+  function eraseAlong(from: Point, to: Point): number {
+    const steps = Math.max(
+      1,
+      Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / (4 / store.getState().viewport.zoom)),
+    );
+    let erased = 0;
+    for (let i = 1; i <= steps; i++) {
+      const p: Point = [from[0] + ((to[0] - from[0]) * i) / steps, from[1] + ((to[1] - from[1]) * i) / steps];
+      const hit = getElementAt(store.getState().elements, p, tolerance());
+      if (hit) {
+        store.setElements(store.getState().elements.filter((el) => el.id !== hit.id));
+        erased++;
+      }
+    }
+    return erased;
   }
 
   function onPointerDown(e: PointerEvent): void {
@@ -121,8 +187,15 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
 
     switch (s.tool) {
       case 'select': {
-        const selected = s.elements.filter((el) => s.selectedIds.includes(el.id));
-        const group = getCommonBounds(selected);
+        const connector = singleConnector();
+        const which = connector ? getEndpointAt(screen, connector, s.viewport) : null;
+        if (connector && which !== null) {
+          gesture = { kind: 'endpoint', id: connector.id, which };
+          return;
+        }
+
+        const selected = selectedElements();
+        const group = connector ? null : getCommonBounds(selected);
         const handle = group ? getHandleAt(screen, group, s.viewport) : null;
         if (group && handle) {
           gesture = {
@@ -155,9 +228,20 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         store.setSelection(selection);
         if (!selection.includes(hit.id)) return; // shift-click removed it: nothing to drag
 
-        const startElements = new Map(
-          s.elements.filter((el) => selection.includes(el.id)).map((el) => [el.id, el]),
-        );
+        // Lines/arrows dragged away from their shapes let go of them.
+        const moving = new Set(selection);
+        const startElements = new Map<string, WhiteboardElement>();
+        for (const el of s.elements) {
+          if (!moving.has(el.id)) continue;
+          if (isConnector(el)) {
+            const copy = { ...el };
+            if (copy.startBinding && !moving.has(copy.startBinding.elementId)) delete copy.startBinding;
+            if (copy.endBinding && !moving.has(copy.endBinding.elementId)) delete copy.endBinding;
+            startElements.set(el.id, copy);
+          } else {
+            startElements.set(el.id, el);
+          }
+        }
         gesture = {
           kind: 'move',
           startWorld: world,
@@ -169,13 +253,26 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         return;
       }
       case 'rectangle':
+      case 'diamond':
       case 'ellipse':
       case 'line':
       case 'arrow': {
         const el = createElement(s.tool, world, s.style);
+        let startShapeId: string | null = null;
+        if (isConnector(el)) {
+          startShapeId = getBindableShapeAt(s.elements, world, bindDistance())?.id ?? null;
+          if (startShapeId) el.startBinding = { elementId: startShapeId };
+        }
         store.setSelection([]);
         store.setElements([...s.elements, el]);
-        gesture = { kind: 'create', id: el.id, start: world };
+        gesture = {
+          kind: 'create',
+          id: el.id,
+          start: world,
+          startScreen: screen,
+          lastScreen: screen,
+          startShapeId,
+        };
         return;
       }
       case 'freedraw': {
@@ -185,20 +282,14 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         gesture = { kind: 'freedraw', id: el.id, lastScreen: screen };
         return;
       }
-      case 'text': {
-        e.preventDefault();
-        startTextEditing(store, {
-          id: newId(),
-          isNew: true,
-          x: world[0],
-          y: world[1] - (s.style.fontSize * 1.25) / 2, // center first line on the click
-          text: '',
-          fontSize: s.style.fontSize,
-          color: s.style.strokeColor,
-          sketchy: s.style.sketchy,
-        });
+      case 'eraser': {
+        const erased = eraseAlong(world, world);
+        gesture = { kind: 'erase', lastWorld: world, erased };
         return;
       }
+      case 'text':
+        gesture = { kind: 'text', world };
+        return;
       default:
         return;
     }
@@ -206,6 +297,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
 
   function onPointerMove(e: PointerEvent): void {
     const screen = toScreen(e);
+    store.pointerScreen = screen;
     if (gesture.kind === 'none') return updateCursor(screen);
 
     const s = store.getState();
@@ -222,12 +314,14 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         return;
       }
       case 'create': {
-        const { id, start } = gesture;
+        gesture.lastScreen = screen;
+        const { id, start, startShapeId } = gesture;
         let dx = world[0] - start[0];
         let dy = world[1] - start[1];
+        let highlight: string | null = null;
         const updated = s.elements.map((el): WhiteboardElement => {
           if (el.id !== id) return el;
-          if (el.type === 'rectangle' || el.type === 'ellipse') {
+          if (isShape(el)) {
             if (e.shiftKey) {
               // Shift = perfect square / circle.
               const size = Math.max(Math.abs(dx), Math.abs(dy));
@@ -237,18 +331,34 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
             const b = boundsFromPoints(start, [start[0] + dx, start[1] + dy]);
             return { ...el, x: b.minX, y: b.minY, width: b.maxX - b.minX, height: b.maxY - b.minY };
           }
-          if (el.type === 'line' || el.type === 'arrow') {
+          if (isConnector(el)) {
             const [ex, ey] = e.shiftKey ? snapAngle(dx, dy) : [dx, dy];
-            return {
+            const endPoint: Point = [start[0] + ex, start[1] + ey];
+            const endShape = getBindableShapeAt(
+              s.elements,
+              endPoint,
+              bindDistance(),
+              startShapeId ?? undefined,
+            );
+            highlight = endShape?.id ?? null;
+            // Rebuild from the raw drag each time (normalizeScene may have moved the ends).
+            const next: LinearElement = {
               ...el,
+              x: start[0],
+              y: start[1],
               points: [
                 [0, 0],
                 [ex, ey],
               ],
             };
+            if (startShapeId) next.startBinding = { elementId: startShapeId };
+            if (endShape) next.endBinding = { elementId: endShape.id };
+            else delete next.endBinding;
+            return next;
           }
           return el;
         });
+        store.setBindingHighlight(highlight);
         store.setElements(updated);
         return;
       }
@@ -285,13 +395,30 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         store.setElements(replaceById(s.elements, new Map(resized.map((el) => [el.id, el]))));
         return;
       }
+      case 'endpoint': {
+        const { id, which } = gesture;
+        const el = s.elements.find((x) => x.id === id);
+        if (!el || !isConnector(el)) return;
+        const other = which === 0 ? el.endBinding : el.startBinding;
+        const shape = getBindableShapeAt(s.elements, world, bindDistance(), other?.elementId);
+        store.setBindingHighlight(shape?.id ?? null);
+        store.setElements(
+          replaceById(s.elements, new Map([[id, withEndpoint(el, which, world, shape?.id ?? null)]])),
+        );
+        return;
+      }
       case 'box': {
         const box = boundsFromPoints(gesture.start, world);
         store.setSelectionBox(box);
         const inside = s.elements
-          .filter((el) => boundsContains(box, getElementBounds(el)))
+          .filter((el) => !isBoundText(el) && boundsContains(box, getElementBounds(el)))
           .map((el) => el.id);
         store.setSelection([...new Set([...gesture.baseSelection, ...inside])]);
+        return;
+      }
+      case 'erase': {
+        gesture.erased += eraseAlong(gesture.lastWorld, world);
+        gesture.lastWorld = world;
         return;
       }
     }
@@ -302,20 +429,17 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     const g = gesture;
     gesture = { kind: 'none' };
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    store.setBindingHighlight(null);
 
     switch (g.kind) {
       case 'create': {
+        const dragged = Math.hypot(g.lastScreen[0] - g.startScreen[0], g.lastScreen[1] - g.startScreen[1]);
         const el = s.elements.find((x) => x.id === g.id);
-        const tiny =
-          !el ||
-          ((el.type === 'rectangle' || el.type === 'ellipse') && el.width < 1 && el.height < 1) ||
-          ((el.type === 'line' || el.type === 'arrow') && Math.hypot(...el.points[el.points.length - 1]) < 1);
-        if (tiny) {
+        if (!el || dragged < DRAG_THRESHOLD) {
           store.revert(); // a click without dragging creates nothing
         } else {
           store.commit();
-          store.setTool('select');
-          store.setSelection([g.id]);
+          finishDrawing(store, g.id);
         }
         break;
       }
@@ -327,11 +451,34 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         else if (g.selectOnlyOnClick) store.setSelection([g.selectOnlyOnClick]);
         break;
       case 'resize':
+      case 'endpoint':
         store.commit();
+        break;
+      case 'erase':
+        if (g.erased > 0) store.commit();
         break;
       case 'box':
         store.setSelectionBox(null);
         break;
+      case 'text': {
+        // Clicking inside a shape with the text tool edits that shape's label.
+        const shape = getBindableShapeAt(s.elements, g.world, 0);
+        if (shape) {
+          editShapeLabel(store, shape);
+        } else {
+          startTextEditing(store, {
+            id: newId(),
+            isNew: true,
+            x: g.world[0],
+            y: g.world[1] - (s.style.fontSize * 1.25) / 2, // center first line on the click
+            text: '',
+            fontSize: s.style.fontSize,
+            color: s.style.strokeColor,
+            sketchy: s.style.sketchy,
+          });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -343,14 +490,17 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     gesture = { kind: 'none' };
     store.revert();
     store.setSelectionBox(null);
+    store.setBindingHighlight(null);
   }
 
   function onDoubleClick(e: MouseEvent): void {
     const s = store.getState();
     if (s.tool !== 'select' || s.editingText) return;
     const world = toWorld(toScreen(e));
-    const hit = getElementAt(s.elements, world, tolerance());
-    if (hit && hit.type === 'text') {
+    const hit = getElementAt(s.elements, world, tolerance()) ?? getBindableShapeAt(s.elements, world, 0);
+    if (hit && isShape(hit)) {
+      editShapeLabel(store, hit); // double-click a shape to type inside it
+    } else if (hit && hit.type === 'text') {
       startTextEditing(store, {
         id: hit.id,
         isNew: false,
@@ -413,6 +563,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
       gesture = { kind: 'none' };
       store.revert();
       store.setSelectionBox(null);
+      store.setBindingHighlight(null);
     }
   }
 
@@ -423,15 +574,20 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     }
   }
 
+  function onPointerLeave(): void {
+    store.pointerScreen = null;
+  }
+
   // Keep the cursor right when the tool changes.
   const unsubscribe = store.subscribe(() => {
-    if (gesture.kind === 'none') updateCursor(null);
+    if (gesture.kind === 'none') updateCursor(store.pointerScreen);
   });
 
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('pointerleave', onPointerLeave);
   canvas.addEventListener('dblclick', onDoubleClick);
   canvas.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('keydown', onKeyDown);
@@ -443,6 +599,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointercancel', onPointerCancel);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
     canvas.removeEventListener('dblclick', onDoubleClick);
     canvas.removeEventListener('wheel', onWheel);
     window.removeEventListener('keydown', onKeyDown);

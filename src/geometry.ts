@@ -2,7 +2,15 @@
 // No DOM access here, so everything is unit-testable.
 
 import { measureText } from './text';
-import type { Bounds, Handle, LinearElement, Point, Viewport, WhiteboardElement } from './types';
+import type {
+  Bounds,
+  Handle,
+  LinearElement,
+  Point,
+  ShapeElement,
+  Viewport,
+  WhiteboardElement,
+} from './types';
 
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 10;
@@ -34,11 +42,28 @@ export function zoomAt(v: Viewport, newZoom: number, screenPoint: Point): Viewpo
   return { zoom, offsetX: screenPoint[0] - wx * zoom, offsetY: screenPoint[1] - wy * zoom };
 }
 
-// ---------- Bounds ----------
+// ---------- Element kinds ----------
 
 export function isLinear(el: WhiteboardElement): el is LinearElement {
   return el.type === 'line' || el.type === 'arrow' || el.type === 'freedraw';
 }
+
+/** Rectangle, diamond or ellipse: can hold a label and accept arrow bindings. */
+export function isShape(el: WhiteboardElement): el is ShapeElement {
+  return el.type === 'rectangle' || el.type === 'diamond' || el.type === 'ellipse';
+}
+
+/** Line or arrow (not freehand): can have endpoints attached to shapes. */
+export function isConnector(el: WhiteboardElement): el is LinearElement {
+  return el.type === 'line' || el.type === 'arrow';
+}
+
+/** A text label that lives inside a shape. */
+export function isBoundText(el: WhiteboardElement): boolean {
+  return el.type === 'text' && el.containerId !== undefined;
+}
+
+// ---------- Bounds ----------
 
 export function boundsFromPoints(a: Point, b: Point): Bounds {
   return {
@@ -47,6 +72,10 @@ export function boundsFromPoints(a: Point, b: Point): Bounds {
     maxX: Math.max(a[0], b[0]),
     maxY: Math.max(a[1], b[1]),
   };
+}
+
+export function absolutePoints(el: LinearElement): Point[] {
+  return el.points.map(([x, y]): Point => [el.x + x, el.y + y]);
 }
 
 export function getElementBounds(el: WhiteboardElement): Bounds {
@@ -87,12 +116,20 @@ export function boundsContains(outer: Bounds, inner: Bounds): boolean {
   );
 }
 
+export function boundsContainPoint(b: Bounds, [px, py]: Point): boolean {
+  return px >= b.minX && px <= b.maxX && py >= b.minY && py <= b.maxY;
+}
+
 export function boundsIntersect(a: Bounds, b: Bounds): boolean {
   return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 }
 
 export function expandBounds(b: Bounds, by: number): Bounds {
   return { minX: b.minX - by, minY: b.minY - by, maxX: b.maxX + by, maxY: b.maxY + by };
+}
+
+export function shapeCenter(el: ShapeElement): Point {
+  return [el.x + el.width / 2, el.y + el.height / 2];
 }
 
 // ---------- Hit-testing ----------
@@ -106,6 +143,17 @@ export function distanceToSegment([px, py]: Point, [ax, ay]: Point, [bx, by]: Po
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
+function diamondPoints(b: Bounds): Point[] {
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  return [
+    [cx, b.minY],
+    [b.maxX, cy],
+    [cx, b.maxY],
+    [b.minX, cy],
+  ];
+}
+
 /**
  * Does world point `p` hit the element? `tolerance` is in world units.
  * Unfilled shapes are only hit near their outline, like Excalidraw.
@@ -114,27 +162,33 @@ export function hitTest(el: WhiteboardElement, p: Point, tolerance: number): boo
   const [px, py] = p;
   const tol = tolerance + el.strokeWidth / 2;
   const b = getElementBounds(el);
-  const insideBox = px >= b.minX && px <= b.maxX && py >= b.minY && py <= b.maxY;
+  const insideBox = boundsContainPoint(b, p);
   const filled = el.fillColor !== 'transparent';
 
   switch (el.type) {
     case 'text':
-      return boundsContains(expandBounds(b, tolerance), { minX: px, minY: py, maxX: px, maxY: py });
+      return boundsContainPoint(expandBounds(b, tolerance), p);
     case 'rectangle': {
       if (filled && insideBox) return true;
-      if (!boundsContains(expandBounds(b, tol), { minX: px, minY: py, maxX: px, maxY: py })) {
-        return false;
-      }
+      if (!boundsContainPoint(expandBounds(b, tol), p)) return false;
       if (!insideBox) return true; // in the tolerance band just outside the border
       const distToBorder = Math.min(px - b.minX, b.maxX - px, py - b.minY, b.maxY - py);
       return distToBorder <= tol;
     }
+    case 'diamond': {
+      const hw = (b.maxX - b.minX) / 2;
+      const hh = (b.maxY - b.minY) / 2;
+      // |dx|/hw + |dy|/hh <= 1 means "inside the diamond".
+      if (filled && hw > 0 && hh > 0) {
+        if (Math.abs(px - (b.minX + hw)) / hw + Math.abs(py - (b.minY + hh)) / hh <= 1) return true;
+      }
+      const pts = diamondPoints(b);
+      return pts.some((a, i) => distanceToSegment(p, a, pts[(i + 1) % 4]) <= tol);
+    }
     case 'ellipse': {
       const rx = (b.maxX - b.minX) / 2;
       const ry = (b.maxY - b.minY) / 2;
-      if (rx < 1e-6 || ry < 1e-6) {
-        return boundsContains(expandBounds(b, tol), { minX: px, minY: py, maxX: px, maxY: py });
-      }
+      if (rx < 1e-6 || ry < 1e-6) return boundsContainPoint(expandBounds(b, tol), p);
       const nx = (px - (b.minX + rx)) / rx;
       const ny = (py - (b.minY + ry)) / ry;
       const r = Math.hypot(nx, ny); // 1 = exactly on the ellipse outline
@@ -142,7 +196,7 @@ export function hitTest(el: WhiteboardElement, p: Point, tolerance: number): boo
       return Math.abs(r - 1) * Math.min(rx, ry) <= tol;
     }
     default: {
-      const pts = el.points.map(([x, y]): Point => [el.x + x, el.y + y]);
+      const pts = absolutePoints(el);
       if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) <= tol;
       for (let i = 1; i < pts.length; i++) {
         if (distanceToSegment(p, pts[i - 1], pts[i]) <= tol) return true;
@@ -152,16 +206,72 @@ export function hitTest(el: WhiteboardElement, p: Point, tolerance: number): boo
   }
 }
 
-/** Topmost element under the point (last drawn = on top). */
+/**
+ * Topmost element under the point (last drawn = on top). Clicking a shape's
+ * label selects the shape itself, so labels are never returned.
+ */
 export function getElementAt(
   elements: readonly WhiteboardElement[],
   p: Point,
   tolerance: number,
 ): WhiteboardElement | null {
   for (let i = elements.length - 1; i >= 0; i--) {
-    if (hitTest(elements[i], p, tolerance)) return elements[i];
+    const el = elements[i];
+    if (el.type === 'text' && el.containerId) {
+      if (hitTest(el, p, tolerance)) {
+        const container = elements.find((c) => c.id === el.containerId);
+        if (container) return container;
+      }
+      continue;
+    }
+    if (hitTest(el, p, tolerance)) return el;
   }
   return null;
+}
+
+/** Topmost shape an arrow end dropped at `p` should attach to (inside or near the shape). */
+export function getBindableShapeAt(
+  elements: readonly WhiteboardElement[],
+  p: Point,
+  tolerance: number,
+  excludeId?: string,
+): ShapeElement | null {
+  for (let i = elements.length - 1; i >= 0; i--) {
+    const el = elements[i];
+    if (!isShape(el) || el.id === excludeId) continue;
+    if (boundsContainPoint(expandBounds(getElementBounds(el), tolerance), p)) return el;
+  }
+  return null;
+}
+
+/**
+ * Where a ray from the shape's center in direction `toward` leaves the shape outline,
+ * pushed `gap` further out. Used to end arrows just outside the shape they attach to.
+ */
+export function pointOnOutline(shape: ShapeElement, toward: Point, gap: number): Point {
+  const [cx, cy] = shapeCenter(shape);
+  let dx = toward[0] - cx;
+  let dy = toward[1] - cy;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return [cx, cy];
+  dx /= len;
+  dy /= len;
+  const hw = shape.width / 2;
+  const hh = shape.height / 2;
+  let t: number; // distance from center to the outline along (dx, dy)
+  if (hw < 1e-6 || hh < 1e-6) {
+    t = 0;
+  } else if (shape.type === 'ellipse') {
+    t = 1 / Math.sqrt((dx / hw) ** 2 + (dy / hh) ** 2);
+  } else if (shape.type === 'diamond') {
+    t = 1 / (Math.abs(dx) / hw + Math.abs(dy) / hh);
+  } else {
+    t = Math.min(
+      Math.abs(dx) > 1e-9 ? hw / Math.abs(dx) : Infinity,
+      Math.abs(dy) > 1e-9 ? hh / Math.abs(dy) : Infinity,
+    );
+  }
+  return [cx + dx * (t + gap), cy + dy * (t + gap)];
 }
 
 // ---------- Selection handles & resizing ----------
@@ -197,6 +307,20 @@ export function getHandleAt(screenPoint: Point, world: Bounds, v: Viewport): Han
   for (const h of HANDLES) {
     const [hx, hy] = points[h];
     if (Math.abs(screenPoint[0] - hx) <= reach && Math.abs(screenPoint[1] - hy) <= reach) return h;
+  }
+  return null;
+}
+
+/** Which end (0 = start, 1 = end) of a line/arrow is under the screen point. */
+export function getEndpointAt(screenPoint: Point, el: LinearElement, v: Viewport): 0 | 1 | null {
+  const pts = absolutePoints(el);
+  const ends: [0 | 1, Point][] = [
+    [1, pts[pts.length - 1]],
+    [0, pts[0]],
+  ];
+  for (const [which, p] of ends) {
+    const [sx, sy] = worldToScreen(p, v);
+    if (Math.hypot(screenPoint[0] - sx, screenPoint[1] - sy) <= HANDLE_SIZE) return which;
   }
   return null;
 }
@@ -258,6 +382,7 @@ export function mapElementsToBounds(
     const y1 = mapY(el.y);
     const y2 = mapY(el.y + el.height);
     if (el.type === 'text') {
+      if (el.containerId) return el; // labels are laid out by their shape
       const fontSize = Math.max(4, el.fontSize * Math.abs(sy || 1));
       const size = measureText(el.text, fontSize, el.sketchy);
       return { ...el, x: Math.min(x1, x2), y: Math.min(y1, y2), fontSize, ...size };

@@ -57,10 +57,12 @@ export function exportToSvg(elements: readonly WhiteboardElement[]): string {
   for (const el of elements) {
     const inner: string[] = [];
     if (el.type === 'text') {
+      const centered = el.textAlign === 'center';
       el.text.split('\n').forEach((line, i) => {
         inner.push(
-          `<text x="0" y="${textLineTop(i, el.fontSize)}" font-size="${el.fontSize}" ` +
-            `font-family="${escapeXml(fontFamily(el.sketchy))}" fill="${escapeXml(el.strokeColor)}" ` +
+          `<text x="${centered ? el.width / 2 : 0}" y="${textLineTop(i, el.fontSize)}" ` +
+            `font-size="${el.fontSize}" font-family="${escapeXml(fontFamily(el.sketchy))}" ` +
+            `fill="${escapeXml(el.strokeColor)}" text-anchor="${centered ? 'middle' : 'start'}" ` +
             `dominant-baseline="text-before-edge" xml:space="preserve">${escapeXml(line)}</text>`,
         );
       });

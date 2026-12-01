@@ -1,43 +1,57 @@
-// User-level commands used by the toolbar, panels and keyboard shortcuts.
+// User-level commands used by the toolbar, panels, keyboard shortcuts and clipboard.
 
-import { applyStyle, createTextElement, duplicateElements } from './elements';
+import { applyStyle, createTextElement, newId } from './elements';
 import { downloadBlob, exportToPngBlob, exportToSvg } from './exporters';
-import { clampZoom, getCommonBounds, translateElement, zoomAt } from './geometry';
-import { forgetCurrentFile, openFromFile, saveToFile } from './persistence';
-import { measureText } from './text';
+import { clampZoom, getCommonBounds, isShape, screenToWorld, translateElement, zoomAt } from './geometry';
+import {
+  forgetCurrentFile,
+  openFile,
+  openFromFile,
+  saveToFile,
+  sceneFromData,
+  type LoadedScene,
+} from './persistence';
+import { cloneElements, reorder, withLabels, type LayerMove } from './scene';
 import { DEFAULT_VIEWPORT, Store } from './store';
-import type { Point, Style, TextEditing, WhiteboardElement } from './types';
+import type { Point, ShapeElement, Style, TextEditing, WhiteboardElement } from './types';
 
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function notify(store: Store, message: string): void {
   store.setMessage(message);
   clearTimeout(messageTimer);
-  messageTimer = setTimeout(() => store.setMessage(null), 2500);
+  messageTimer = setTimeout(() => store.setMessage(null), 3500);
 }
 
-function selectedElements(store: Store): WhiteboardElement[] {
+/** Selected elements plus the labels inside selected shapes. */
+function selectedWithLabels(store: Store): WhiteboardElement[] {
   const { elements, selectedIds } = store.getState();
-  return elements.filter((el) => selectedIds.includes(el.id));
+  const ids = withLabels(elements, selectedIds);
+  return elements.filter((el) => ids.has(el.id));
 }
+
+/** Ids worth selecting (labels are never selected on their own). */
+const selectableIds = (els: readonly WhiteboardElement[]) =>
+  els.filter((el) => !(el.type === 'text' && el.containerId)).map((el) => el.id);
 
 export function deleteSelected(store: Store): void {
   const { elements, selectedIds } = store.getState();
   if (selectedIds.length === 0) return;
+  // Labels of deleted shapes are removed automatically (see normalizeScene).
   store.commit(elements.filter((el) => !selectedIds.includes(el.id)));
   store.setSelection([]);
 }
 
 export function duplicateSelected(store: Store): void {
-  const copies = duplicateElements(selectedElements(store), 10);
+  const copies = cloneElements(selectedWithLabels(store), [10, 10]);
   if (copies.length === 0) return;
   store.commit([...store.getState().elements, ...copies]);
-  store.setSelection(copies.map((c) => c.id));
+  store.setSelection(selectableIds(copies));
 }
 
 export function selectAll(store: Store): void {
   store.setTool('select');
-  store.setSelection(store.getState().elements.map((el) => el.id));
+  store.setSelection(selectableIds(store.getState().elements));
 }
 
 export function nudgeSelected(store: Store, dx: number, dy: number): void {
@@ -46,12 +60,32 @@ export function nudgeSelected(store: Store, dx: number, dy: number): void {
   store.commit(elements.map((el) => (selectedIds.includes(el.id) ? translateElement(el, dx, dy) : el)));
 }
 
-/** Change the default style and restyle the current selection. */
+/** Change the default style and restyle the current selection (including labels). */
 export function changeStyle(store: Store, patch: Partial<Style>): void {
   store.setStyle(patch);
   const { elements, selectedIds } = store.getState();
   if (selectedIds.length === 0) return;
-  store.commit(elements.map((el) => (selectedIds.includes(el.id) ? applyStyle(el, patch) : el)));
+  const ids = withLabels(elements, selectedIds);
+  store.commit(elements.map((el) => (ids.has(el.id) ? applyStyle(el, patch) : el)));
+}
+
+export function changeLayer(store: Store, move: LayerMove): void {
+  const { elements, selectedIds } = store.getState();
+  if (selectedIds.length === 0) return;
+  store.commit(reorder(elements, selectedIds, move));
+}
+
+export function toggleToolLock(store: Store): void {
+  const locked = !store.getState().toolLocked;
+  store.setToolLocked(locked);
+  notify(store, locked ? 'Tool lock on: tools stay active after drawing' : 'Tool lock off');
+}
+
+/** After drawing something: go back to Select unless the tool is locked. */
+export function finishDrawing(store: Store, createdId: string | null): void {
+  if (store.getState().toolLocked) return;
+  store.setTool('select');
+  if (createdId) store.setSelection([createdId]);
 }
 
 // ---------- Zoom ----------
@@ -96,6 +130,24 @@ export function startTextEditing(store: Store, editing: TextEditing): void {
   store.setEditingText(editing);
 }
 
+/** Open the editor for the label inside a shape (creating the label if needed). */
+export function editShapeLabel(store: Store, shape: ShapeElement): void {
+  const { elements, style } = store.getState();
+  const found = shape.boundTextId ? elements.find((el) => el.id === shape.boundTextId) : undefined;
+  const label = found?.type === 'text' ? found : undefined;
+  startTextEditing(store, {
+    id: label?.id ?? newId(),
+    isNew: !label,
+    x: shape.x,
+    y: shape.y,
+    text: label ? (label.originalText ?? label.text) : '',
+    fontSize: label?.fontSize ?? style.fontSize,
+    color: label?.strokeColor ?? shape.strokeColor,
+    sketchy: label?.sketchy ?? shape.sketchy,
+    containerId: shape.id,
+  });
+}
+
 /** Finish the text editor: create, update or delete the text element. */
 export function commitTextEditing(store: Store, text: string): void {
   const { editingText: ed, elements } = store.getState();
@@ -104,13 +156,46 @@ export function commitTextEditing(store: Store, text: string): void {
   const trimmed = text.replace(/\s+$/, '');
   const exists = elements.some((el) => el.id === ed.id);
 
+  if (ed.containerId) {
+    const container = elements.find((el) => el.id === ed.containerId);
+    if (container && isShape(container)) {
+      if (trimmed === '') {
+        // Removing the label also clears the shape's link (normalizeScene does that).
+        if (exists) store.commit(elements.filter((el) => el.id !== ed.id));
+      } else if (exists) {
+        store.commit(
+          elements.map((el) =>
+            el.id === ed.id && el.type === 'text' ? { ...el, originalText: trimmed, text: trimmed } : el,
+          ),
+        );
+      } else {
+        const label = createTextElement(
+          ed.id,
+          trimmed,
+          [container.x, container.y],
+          ed.fontSize,
+          ed.color,
+          ed.sketchy,
+          container.id,
+        );
+        store.commit([
+          ...elements.map((el) => (el.id === container.id ? { ...el, boundTextId: ed.id } : el)),
+          label,
+        ]);
+      }
+      if (!store.getState().toolLocked) store.setTool('select');
+      store.setSelection([container.id]);
+      return;
+    }
+  }
+
   if (trimmed === '') {
     if (exists) store.commit(elements.filter((el) => el.id !== ed.id));
   } else if (exists) {
     store.commit(
       elements.map((el) =>
         el.id === ed.id && el.type === 'text'
-          ? { ...el, text: trimmed, ...measureText(trimmed, el.fontSize, el.sketchy) }
+          ? createTextElement(el.id, trimmed, [el.x, el.y], el.fontSize, el.strokeColor, el.sketchy)
           : el,
       ),
     );
@@ -120,7 +205,7 @@ export function commitTextEditing(store: Store, text: string): void {
       createTextElement(ed.id, trimmed, [ed.x, ed.y], ed.fontSize, ed.color, ed.sketchy),
     ]);
   }
-  store.setTool('select');
+  finishDrawing(store, null);
 }
 
 // ---------- History ----------
@@ -135,6 +220,59 @@ export function redo(store: Store): void {
   store.redo();
 }
 
+// ---------- Clipboard ----------
+
+export const CLIPBOARD_TYPE = 'local-whiteboard/clipboard';
+
+/** Text to put on the clipboard for the selection, or null if nothing is selected. */
+export function selectionAsClipboardText(store: Store): string | null {
+  const els = selectedWithLabels(store);
+  if (els.length === 0) return null;
+  return JSON.stringify({ type: CLIPBOARD_TYPE, elements: els });
+}
+
+/** World point where pasted things should go: under the mouse, else the screen center. */
+function pasteTarget(store: Store): Point {
+  return screenToWorld(store.pointerScreen ?? screenCenter(), store.getState().viewport);
+}
+
+/** Paste clipboard text: board elements (ours or Excalidraw's) or plain text. */
+export function pasteText(store: Store, text: string): void {
+  let scene: LoadedScene | null = null;
+  try {
+    scene = sceneFromData(JSON.parse(text));
+  } catch {
+    scene = null; // not JSON: plain text
+  }
+
+  if (scene && scene.elements.length > 0) {
+    const b = getCommonBounds(scene.elements)!;
+    const [tx, ty] = pasteTarget(store);
+    const offset: Point = [tx - (b.minX + b.maxX) / 2, ty - (b.minY + b.maxY) / 2];
+    const copies = cloneElements(scene.elements, offset);
+    store.setTool('select');
+    store.commit([...store.getState().elements, ...copies]);
+    store.setSelection(selectableIds(copies));
+    if (scene.warnings.length > 0) notify(store, scene.warnings.join('. '));
+    return;
+  }
+
+  const plain = text.replace(/\s+$/, '');
+  if (plain === '' || scene) return;
+  const { style } = store.getState();
+  const el = createTextElement(
+    newId(),
+    plain,
+    pasteTarget(store),
+    style.fontSize,
+    style.strokeColor,
+    style.sketchy,
+  );
+  store.setTool('select');
+  store.commit([...store.getState().elements, el]);
+  store.setSelection([el.id]);
+}
+
 // ---------- Files & export ----------
 
 export async function saveBoard(store: Store, saveAs = false): Promise<void> {
@@ -147,23 +285,38 @@ export async function saveBoard(store: Store, saveAs = false): Promise<void> {
   }
 }
 
+/** Replace the board with a loaded scene (undoable). */
+function loadScene(store: Store, scene: LoadedScene): void {
+  store.setEditingText(null);
+  store.setTool('select');
+  store.commit(scene.elements);
+  store.setSelection([]);
+  if (scene.viewport) store.setViewport(scene.viewport);
+  else zoomToFit(store);
+  const summary = `Opened board (${scene.elements.length} elements)`;
+  notify(store, [summary, ...scene.warnings].join('. '));
+}
+
 export async function openBoard(store: Store): Promise<void> {
   try {
     const scene = await openFromFile();
-    if (!scene) return;
-    store.commit(scene.elements);
-    store.setSelection([]);
-    if (scene.viewport) store.setViewport(scene.viewport);
-    else zoomToFit(store);
-    notify(store, `Opened board (${scene.elements.length} elements)`);
+    if (scene) loadScene(store, scene);
   } catch (e) {
     notify(store, `Could not open: ${(e as Error).message}`);
   }
 }
 
+export async function openDroppedFile(store: Store, file: File): Promise<void> {
+  try {
+    loadScene(store, await openFile(file));
+  } catch (e) {
+    notify(store, `Could not open ${file.name}: ${(e as Error).message}`);
+  }
+}
+
 /** Export the selection if there is one, otherwise the whole board. */
 function elementsToExport(store: Store): readonly WhiteboardElement[] {
-  const selected = selectedElements(store);
+  const selected = selectedWithLabels(store);
   return selected.length > 0 ? selected : store.getState().elements;
 }
 

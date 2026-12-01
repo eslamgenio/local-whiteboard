@@ -37,6 +37,7 @@ const elements: WhiteboardElement[] = [
     y: 300,
     text: 'Hi <there>\n& bye',
     fontSize: 24,
+    textAlign: 'left',
     width: 120,
     height: 60,
     ...base,
