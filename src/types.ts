@@ -122,7 +122,24 @@ export interface TextElement extends BaseElement {
   originalText?: string;
 }
 
-export type WhiteboardElement = ShapeElement | LinearElement | TextElement;
+/** A picture. Its pixels live in the board's `files` map under `fileId` (like Excalidraw). */
+export interface ImageElement extends BaseElement {
+  type: 'image';
+  width: number;
+  height: number;
+  fileId: string;
+}
+
+/** Image data stored with the board, as a data: URL. */
+export interface BinaryFile {
+  mimeType: string;
+  dataURL: string;
+}
+
+/** Image files by id. Ids are content hashes, so the same picture is stored once. */
+export type BinaryFiles = Readonly<Record<string, BinaryFile>>;
+
+export type WhiteboardElement = ShapeElement | LinearElement | TextElement | ImageElement;
 export type ElementType = WhiteboardElement['type'];
 
 /** Maps world coordinates to screen coordinates: screen = world * zoom + offset. */

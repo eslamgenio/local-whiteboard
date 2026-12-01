@@ -449,3 +449,12 @@ kbd {
   width: 100%;
   accent-color: var(--accent);
 }
+
+.segmented.compact {
+  gap: 2px;
+}
+
+.segmented.compact button {
+  padding: 0 2px;
+  font-size: 11.5px;
+}

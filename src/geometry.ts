@@ -303,6 +303,7 @@ export function hitTest(el: WhiteboardElement, point: Point, tolerance: number):
 
   switch (el.type) {
     case 'text':
+    case 'image':
       return boundsContainPoint(expandBounds(b, tolerance), p);
     case 'rectangle': {
       if (filled && insideBox) return true;

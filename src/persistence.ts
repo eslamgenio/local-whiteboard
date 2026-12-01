@@ -4,8 +4,11 @@ import { FILL_STYLES, STROKE_STYLES, TEXT_ALIGNS, toArrowhead } from './elements
 import { convertExcalidraw, isExcalidrawData } from './excalidraw';
 import { downloadBlob } from './exporters';
 import { bakeRotation, normalizeAngle } from './geometry';
+import { usedFiles } from './images';
 import type {
   Arrowhead,
+  BinaryFile,
+  BinaryFiles,
   Binding,
   FillStyle,
   LinearElement,
@@ -26,13 +29,22 @@ export const STORAGE_KEY = 'local-whiteboard:scene';
 
 export interface LoadedScene {
   elements: WhiteboardElement[];
+  /** Image data used by the elements. */
+  files: BinaryFiles;
   viewport?: Viewport;
   /** Things that could not be imported exactly (e.g. from Excalidraw files). */
   warnings: string[];
 }
 
-export function serializeScene(elements: readonly WhiteboardElement[], viewport?: Viewport): string {
-  return JSON.stringify({ type: FILE_TYPE, version: FILE_VERSION, elements, viewport }, null, 2);
+/** The board file as text. Only images still on the board are written (unused files are dropped). */
+export function serializeScene(
+  elements: readonly WhiteboardElement[],
+  viewport?: Viewport,
+  files: BinaryFiles = {},
+): string {
+  const used = usedFiles(elements, files);
+  const withFiles = Object.keys(used).length > 0 ? { files: used } : {};
+  return JSON.stringify({ type: FILE_TYPE, version: FILE_VERSION, elements, viewport, ...withFiles }, null, 2);
 }
 
 // ---------- Validation (files can come from anywhere, so trust nothing) ----------
@@ -136,6 +148,9 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
       // Lines keep no angle: a rotation (from hand-edited files) is applied to the points.
       return bakeRotation(el, angle ?? 0);
     }
+    case 'image':
+      if (!isNum(r.width) || !isNum(r.height) || !isStr(r.fileId)) return null;
+      return { ...base, type: 'image', width: Math.abs(r.width), height: Math.abs(r.height), fileId: r.fileId };
     case 'text':
       if (!isStr(r.text) || !isNum(r.fontSize) || !isNum(r.width) || !isNum(r.height)) return null;
       return {
@@ -154,6 +169,20 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
   }
 }
 
+/** Image files: `{ id: { mimeType, dataURL } }` with image data URLs only (Excalidraw uses the same shape). */
+export function sanitizeFiles(raw: unknown): Record<string, BinaryFile> {
+  const out: Record<string, BinaryFile> = {};
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return out;
+  for (const [id, value] of Object.entries(raw as Raw)) {
+    if (typeof value !== 'object' || value === null) continue;
+    const { mimeType, dataURL } = value as Raw;
+    if (!isStr(dataURL) || !dataURL.startsWith('data:image/')) continue;
+    const type = isStr(mimeType) && mimeType.startsWith('image/') ? mimeType : dataURL.slice(5, dataURL.indexOf(';'));
+    out[id] = { mimeType: type, dataURL };
+  }
+  return out;
+}
+
 function sanitizeViewport(raw: unknown): Viewport | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const r = raw as Raw;
@@ -165,11 +194,17 @@ function sanitizeViewport(raw: unknown): Viewport | undefined {
 export function sceneFromData(data: unknown): LoadedScene | null {
   if (typeof data !== 'object' || data === null) return null;
   const d = data as Raw;
-  if (isExcalidrawData(d)) return { ...convertExcalidraw(d), viewport: undefined };
+  if (isExcalidrawData(d)) {
+    const result = convertExcalidraw(d, sanitizeFiles(d.files));
+    return { ...result, viewport: undefined };
+  }
   if (d.type !== FILE_TYPE && d.type !== `${FILE_TYPE}/clipboard`) return null;
   if (!Array.isArray(d.elements)) return null;
   const elements = d.elements.map(sanitizeElement).filter((e): e is WhiteboardElement => e !== null);
-  return { elements, viewport: sanitizeViewport(d.viewport), warnings: [] };
+  const files = sanitizeFiles(d.files);
+  const missing = elements.filter((el) => el.type === 'image' && !files[el.fileId]).length;
+  const warnings = missing ? [`${missing} image(s) have no picture data and are shown as placeholders`] : [];
+  return { elements, files, viewport: sanitizeViewport(d.viewport), warnings };
 }
 
 /** Parse file/storage text. Throws a readable Error if it isn't a board. */
@@ -196,11 +231,33 @@ export function loadFromStorage(): LoadedScene | null {
   }
 }
 
-export function saveToStorage(elements: readonly WhiteboardElement[], viewport: Viewport): void {
+/** Key of the time (ms) of the last successful browser autosave. */
+export const STORAGE_SAVED_AT_KEY = 'local-whiteboard:savedAt';
+
+/**
+ * Autosave into the browser. Returns false when the board did not fit (images can exceed the
+ * browser's few-MB limit) or storage is blocked; the previous autosave then stays as it was.
+ */
+export function saveToStorage(
+  elements: readonly WhiteboardElement[],
+  viewport: Viewport,
+  files: BinaryFiles = {},
+): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, serializeScene(elements, viewport));
+    localStorage.setItem(STORAGE_KEY, serializeScene(elements, viewport, files));
+    localStorage.setItem(STORAGE_SAVED_AT_KEY, String(Date.now()));
+    return true;
   } catch {
-    // Storage full or blocked. Nothing else we can do here; files still work.
+    return false;
+  }
+}
+
+/** When the browser autosave was last written (0 if unknown). */
+export function storageSavedAt(): number {
+  try {
+    return Number(localStorage.getItem(STORAGE_SAVED_AT_KEY)) || 0;
+  } catch {
+    return 0;
   }
 }
 
@@ -245,9 +302,10 @@ export type SaveResult = 'saved' | 'downloaded' | 'cancelled';
 export async function saveToFile(
   elements: readonly WhiteboardElement[],
   viewport: Viewport,
+  files: BinaryFiles,
   saveAs: boolean,
 ): Promise<SaveResult> {
-  const text = serializeScene(elements, viewport);
+  const text = serializeScene(elements, viewport, files);
   const w = pickerWindow();
   if (typeof w.showSaveFilePicker === 'function') {
     try {

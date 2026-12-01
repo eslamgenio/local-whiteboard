@@ -276,3 +276,38 @@ describe('Excalidraw import fidelity', () => {
     expect(warnings).toMatch(/1 link\(s\)/);
   });
 });
+
+describe('Excalidraw images', () => {
+  const dataURL = 'data:image/png;base64,iVBORw0KGgo=';
+  const img = (id: string, fileId: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    type: 'image',
+    x: 0,
+    y: 0,
+    width: 40,
+    height: 30,
+    fileId,
+    angle: 0.25,
+    ...extra,
+  });
+  const scene = parseScene(
+    JSON.stringify({
+      type: 'excalidraw',
+      elements: [img('a', 'f1'), img('b', 'missing'), img('c', 'f1', { scale: [-1, 1], crop: { x: 0, y: 0 } })],
+      files: { f1: { mimeType: 'image/png', id: 'f1', dataURL, created: 1 }, unused: { mimeType: 'image/png', dataURL } },
+    }),
+  );
+
+  it('imports images with their picture data and rotation', () => {
+    expect(scene.elements.find((e) => e.id === 'a')).toMatchObject({ type: 'image', fileId: 'f1', angle: 0.25 });
+    expect(scene.files).toEqual({ f1: { mimeType: 'image/png', dataURL } });
+  });
+
+  it('warns about images without data, flips and crops', () => {
+    const w = scene.warnings.join(' | ');
+    expect(scene.elements.find((e) => e.id === 'b')).toBeUndefined();
+    expect(w).toMatch(/1 image\(s\) skipped because the file has no picture data/);
+    expect(w).toMatch(/1 flipped image/);
+    expect(w).toMatch(/1 cropped image/);
+  });
+});

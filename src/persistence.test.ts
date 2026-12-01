@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exportToSvg } from './exporters';
-import { parseScene, serializeScene } from './persistence';
+import { parseScene, sanitizeFiles, serializeScene } from './persistence';
 import { endHead, startHead } from './elements';
 import type { LinearElement, WhiteboardElement } from './types';
 
@@ -175,5 +175,38 @@ describe('file version 3 style fields', () => {
     expect(svg).toContain('opacity="0.5"');
     expect(svg).toContain('text-anchor="end"');
     expect(svg).not.toContain('NaN');
+  });
+});
+
+describe('images in board files', () => {
+  const pic = 'data:image/png;base64,iVBORw0KGgo=';
+  const image: WhiteboardElement = { id: 'i', type: 'image', x: 5, y: 6, width: 40, height: 30, fileId: 'f1', ...base };
+
+  it('saves only the pictures that are still used', () => {
+    const files = { f1: { mimeType: 'image/png', dataURL: pic }, unused: { mimeType: 'image/png', dataURL: pic } };
+    const data = JSON.parse(serializeScene([image], undefined, files));
+    expect(Object.keys(data.files)).toEqual(['f1']);
+    expect(JSON.parse(serializeScene([], undefined, files)).files).toBeUndefined();
+    const parsed = parseScene(serializeScene([image], undefined, files));
+    expect(parsed.elements).toEqual([image]);
+    expect(parsed.files).toEqual({ f1: files.f1 });
+  });
+
+  it('rejects anything that is not image data and warns about missing pictures', () => {
+    const files = sanitizeFiles({
+      ok: { mimeType: 'image/jpeg', dataURL: 'data:image/jpeg;base64,AAAA' },
+      script: { mimeType: 'text/html', dataURL: 'data:text/html,<script>' },
+      remote: { mimeType: 'image/png', dataURL: 'https://example.com/x.png' },
+      junk: 42,
+    });
+    expect(Object.keys(files)).toEqual(['ok']);
+    const parsed = parseScene(JSON.stringify({ type: 'local-whiteboard', elements: [image], files: {} }));
+    expect(parsed.elements).toHaveLength(1);
+    expect(parsed.warnings.join(' ')).toMatch(/1 image\(s\) have no picture data/);
+  });
+
+  it('embeds pictures in SVG exports', () => {
+    const svg = exportToSvg([image], { f1: { mimeType: 'image/png', dataURL: pic } });
+    expect(svg).toContain(`<image href="${pic}" width="40" height="30"`);
   });
 });

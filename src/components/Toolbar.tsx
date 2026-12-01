@@ -1,4 +1,4 @@
-import { toggleToolLock } from '../actions';
+import { pickImages, toggleToolLock } from '../actions';
 import { store, useAppState } from '../appStore';
 import { TOOL_KEYS } from '../shortcuts';
 import type { Tool } from '../types';
@@ -49,6 +49,17 @@ export function Toolbar() {
           </button>
         );
       })}
+      <span className="toolbar-divider" />
+      <button
+        type="button"
+        className="icon-button tool-button"
+        aria-label="Insert image"
+        title="Insert image — 9 (or paste / drop a picture)"
+        onClick={() => pickImages(store)}
+      >
+        <Icon name="imagePlus" />
+        <span className="tool-key">9</span>
+      </button>
     </div>
   );
 }

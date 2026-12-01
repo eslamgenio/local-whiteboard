@@ -12,8 +12,9 @@ import {
   textLineTop,
   type Drawable,
 } from './render';
+import { preloadImages } from './images';
 import { fontFamily } from './text';
-import type { Bounds, WhiteboardElement } from './types';
+import type { BinaryFiles, Bounds, WhiteboardElement } from './types';
 
 export const EXPORT_PADDING = 24;
 
@@ -27,8 +28,15 @@ function exportBounds(elements: readonly WhiteboardElement[]): Bounds {
   };
 }
 
-/** Draws the elements onto a new canvas at `scale`x resolution with a white background. */
-export function exportToCanvas(elements: readonly WhiteboardElement[], scale = 2): HTMLCanvasElement {
+/**
+ * Draws the elements onto a new canvas at `scale`x resolution with a white background.
+ * Pictures must already be decoded (see preloadImages), or they are drawn as placeholders.
+ */
+export function exportToCanvas(
+  elements: readonly WhiteboardElement[],
+  files: BinaryFiles = {},
+  scale = 2,
+): HTMLCanvasElement {
   const b = exportBounds(elements);
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.ceil((b.maxX - b.minX) * scale));
@@ -37,12 +45,14 @@ export function exportToCanvas(elements: readonly WhiteboardElement[], scale = 2
     viewport: { zoom: scale, offsetX: -b.minX * scale, offsetY: -b.minY * scale },
     dpr: 1,
     background: BACKGROUND,
+    files,
   });
   return canvas;
 }
 
-export function exportToPngBlob(elements: readonly WhiteboardElement[]): Promise<Blob> {
-  const canvas = exportToCanvas(elements);
+export async function exportToPngBlob(elements: readonly WhiteboardElement[], files: BinaryFiles = {}): Promise<Blob> {
+  await preloadImages(elements, files);
+  const canvas = exportToCanvas(elements, files);
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG export failed'))), 'image/png');
   });
@@ -81,7 +91,7 @@ function drawableToSvg(drawable: Drawable): string[] {
 }
 
 /** A standalone SVG document for the elements. */
-export function exportToSvg(elements: readonly WhiteboardElement[]): string {
+export function exportToSvg(elements: readonly WhiteboardElement[], files: BinaryFiles = {}): string {
   const b = exportBounds(elements);
   const width = b.maxX - b.minX;
   const height = b.maxY - b.minY;
@@ -103,6 +113,14 @@ export function exportToSvg(elements: readonly WhiteboardElement[]): string {
       inner.push(
         `<path d="${freedrawPath(el.points)}" fill="none" stroke="${escapeXml(el.strokeColor)}" ` +
           `stroke-width="${el.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`,
+      );
+    } else if (el.type === 'image') {
+      // The picture is embedded as a data: URL, so the SVG is self-contained.
+      const file = files[el.fileId];
+      inner.push(
+        file
+          ? `<image href="${escapeXml(file.dataURL)}" width="${el.width}" height="${el.height}" preserveAspectRatio="none"/>`
+          : `<rect width="${el.width}" height="${el.height}" fill="#f1f3f5" stroke="#ced4da"/>`,
       );
     } else {
       for (const drawable of getDrawables(el)) inner.push(...drawableToSvg(drawable));

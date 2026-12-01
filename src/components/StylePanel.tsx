@@ -161,8 +161,9 @@ export function StylePanel() {
   const showFill = types.has('rectangle') || types.has('ellipse') || types.has('diamond');
   const hasLabel = selected.some((el) => 'boundTextId' in el && el.boundTextId);
   const showFont = types.has('text') || hasLabel;
-  const showWidth = [...types].some((t) => t !== 'text');
-  const showStrokeStyle = [...types].some((t) => t !== 'text' && t !== 'freedraw');
+  const showWidth = [...types].some((t) => t !== 'text' && t !== 'image');
+  const showStrokeStyle = [...types].some((t) => t !== 'text' && t !== 'freedraw' && t !== 'image');
+  const onlyImages = [...types].every((t) => t === 'image');
   const showEdges = types.has('rectangle') || types.has('diamond');
   const showLineOptions = types.has('arrow') || types.has('line');
   const freeText = selected.some((el) => el.type === 'text' && !el.containerId) || tool === 'text';
@@ -173,23 +174,25 @@ export function StylePanel() {
 
   return (
     <div className="panel style-panel" aria-label="Style">
-      <fieldset>
-        <legend>Stroke</legend>
-        <div className="swatches">
-          {STROKE_COLORS.map(([name, color]) => (
-            <button
-              key={color}
-              type="button"
-              className={`swatch${current.strokeColor === color ? ' active' : ''}`}
-              style={{ background: color }}
-              aria-label={`Stroke ${name}`}
-              aria-pressed={current.strokeColor === color}
-              title={name}
-              onClick={() => set({ strokeColor: color })}
-            />
-          ))}
-        </div>
-      </fieldset>
+      {!onlyImages && (
+        <fieldset>
+          <legend>Stroke</legend>
+          <div className="swatches">
+            {STROKE_COLORS.map(([name, color]) => (
+              <button
+                key={color}
+                type="button"
+                className={`swatch${current.strokeColor === color ? ' active' : ''}`}
+                style={{ background: color }}
+                aria-label={`Stroke ${name}`}
+                aria-pressed={current.strokeColor === color}
+                title={name}
+                onClick={() => set({ strokeColor: color })}
+              />
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       {showFill && (
         <fieldset>
@@ -235,7 +238,7 @@ export function StylePanel() {
       {showFill && current.sketchy && (
         <fieldset>
           <legend>Fill style</legend>
-          <div className="segmented">
+          <div className="segmented compact">
             {FILL_STYLE_LABELS.map(([value, name]) => (
               <button
                 key={value}
@@ -387,27 +390,29 @@ export function StylePanel() {
         </fieldset>
       )}
 
-      <fieldset>
-        <legend>Look</legend>
-        <div className="segmented">
-          <button
-            type="button"
-            className={current.sketchy ? 'active' : ''}
-            aria-pressed={current.sketchy}
-            onClick={() => set({ sketchy: true })}
-          >
-            Sketchy
-          </button>
-          <button
-            type="button"
-            className={!current.sketchy ? 'active' : ''}
-            aria-pressed={!current.sketchy}
-            onClick={() => set({ sketchy: false })}
-          >
-            Clean
-          </button>
-        </div>
-      </fieldset>
+      {!onlyImages && (
+        <fieldset>
+          <legend>Look</legend>
+          <div className="segmented">
+            <button
+              type="button"
+              className={current.sketchy ? 'active' : ''}
+              aria-pressed={current.sketchy}
+              onClick={() => set({ sketchy: true })}
+            >
+              Sketchy
+            </button>
+            <button
+              type="button"
+              className={!current.sketchy ? 'active' : ''}
+              aria-pressed={!current.sketchy}
+              onClick={() => set({ sketchy: false })}
+            >
+              Clean
+            </button>
+          </div>
+        </fieldset>
+      )}
 
       {selected.length > 0 && (
         <fieldset>

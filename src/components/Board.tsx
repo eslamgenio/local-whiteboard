@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { commitTextEditing } from '../actions';
 import { store, useAppState } from '../appStore';
 import { isShape, shapeCenter, worldToScreen } from '../geometry';
+import { onImageLoaded } from '../images';
 import { attachInteractions } from '../interactions';
 import { BACKGROUND, renderScene } from '../render';
 import { labelMaxWidth } from '../scene';
@@ -29,6 +30,7 @@ export function BoardCanvas() {
         grid: s.gridOn,
         hiddenId: s.editingText?.id,
         background: BACKGROUND,
+        files: s.files,
       });
     };
     const schedule = () => {
@@ -47,11 +49,13 @@ export function BoardCanvas() {
     resize();
     window.addEventListener('resize', resize);
     const unsubscribe = store.subscribe(schedule);
+    const stopImages = onImageLoaded(schedule); // redraw when a picture finishes decoding
     const detach = attachInteractions(canvas, store);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', resize);
       unsubscribe();
+      stopImages();
       detach();
     };
   }, []);

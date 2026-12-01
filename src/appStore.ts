@@ -26,17 +26,28 @@ function loadPreferences(): Partial<Preferences> {
 const saved = loadFromStorage();
 export const store = new Store({
   elements: saved?.elements,
+  files: saved?.files,
   viewport: saved?.viewport,
   preferences: loadPreferences(),
 });
 
-/** Debounced autosave of committed elements + viewport, and immediate saving of preferences. */
-export function attachAutosave(s: Store, delayMs = 300): () => void {
+/**
+ * Debounced autosave of committed elements + viewport (+ their images), and immediate saving of
+ * preferences. `onTooBig` is called once if the board no longer fits in browser storage.
+ */
+export function attachAutosave(s: Store, delayMs = 300, onTooBig?: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastElements = s.getCommitted();
   let lastViewport = s.getState().viewport;
   let lastPrefs = `${s.getState().gridOn}|${s.getState().theme}`;
-  const flush = () => saveToStorage(s.getCommitted(), s.getState().viewport);
+  let warned = false;
+  const flush = () => {
+    const ok = saveToStorage(s.getCommitted(), s.getState().viewport, s.getState().files);
+    if (!ok && !warned) {
+      warned = true;
+      onTooBig?.();
+    }
+  };
 
   const unsubscribe = s.subscribe(() => {
     const { gridOn, theme, viewport } = s.getState();

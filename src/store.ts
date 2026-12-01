@@ -8,7 +8,17 @@
 // shapes and attached arrows connected.
 
 import { normalizeScene } from './scene';
-import type { Bounds, Point, Style, TextEditing, Theme, Tool, Viewport, WhiteboardElement } from './types';
+import type {
+  BinaryFiles,
+  Bounds,
+  Point,
+  Style,
+  TextEditing,
+  Theme,
+  Tool,
+  Viewport,
+  WhiteboardElement,
+} from './types';
 
 /** User preferences kept across sessions (separately from the board). */
 export interface Preferences {
@@ -18,6 +28,11 @@ export interface Preferences {
 
 export interface AppState {
   elements: readonly WhiteboardElement[];
+  /**
+   * Image data by file id. Not part of undo history: files are only ever added during a
+   * session (so undoing an image deletion still finds its picture); saving keeps only used ones.
+   */
+  files: BinaryFiles;
   selectedIds: readonly string[];
   viewport: Viewport;
   tool: Tool;
@@ -69,12 +84,14 @@ export class Store {
 
   constructor(initial?: {
     elements?: readonly WhiteboardElement[];
+    files?: BinaryFiles;
     viewport?: Viewport;
     preferences?: Partial<Preferences>;
   }) {
     this.committed = normalizeScene(initial?.elements ?? []);
     this.state = {
       elements: this.committed,
+      files: initial?.files ?? {},
       selectedIds: [],
       viewport: initial?.viewport ?? DEFAULT_VIEWPORT,
       tool: 'select',
@@ -130,6 +147,32 @@ export class Store {
     this.future = [];
     this.committed = next;
     this.set({ elements: next, selectedIds: this.keepExisting(next) });
+  }
+
+  /** Add image files (existing ids are kept: ids are content hashes). */
+  addFiles(files: BinaryFiles): void {
+    const added = Object.keys(files).filter((id) => !(id in this.state.files));
+    if (added.length === 0) return;
+    const next = { ...this.state.files };
+    for (const id of added) next[id] = files[id];
+    this.set({ files: next });
+  }
+
+  /**
+   * Replace the board with another one, starting a fresh undo history
+   * (used when switching boards, so Ctrl+Z never brings back another board's content).
+   */
+  load(elements: readonly WhiteboardElement[], viewport?: Viewport): void {
+    this.past = [];
+    this.future = [];
+    this.committed = normalizeScene(elements);
+    this.set({
+      elements: this.committed,
+      selectedIds: [],
+      selectionBox: null,
+      editingText: null,
+      ...(viewport ? { viewport } : {}),
+    });
   }
 
   revert(): void {

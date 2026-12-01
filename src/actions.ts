@@ -1,6 +1,7 @@
 // User-level commands used by the toolbar, panels, keyboard shortcuts and clipboard.
 
-import { applyStyle, createTextElement, newId, remeasureText } from './elements';
+import { applyStyle, createImageElement, createTextElement, newId, remeasureText } from './elements';
+import { isImageFile, prepareImage, usedFiles } from './images';
 import { downloadBlob, exportToPngBlob, exportToSvg } from './exporters';
 import { clampZoom, getCommonBounds, isShape, screenToWorld, translateElement, zoomAt } from './geometry';
 import {
@@ -18,10 +19,10 @@ import type { AlignMode, Point, ShapeElement, Style, TextEditing, WhiteboardElem
 
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function notify(store: Store, message: string): void {
+export function notify(store: Store, message: string, durationMs = 3500): void {
   store.setMessage(message);
   clearTimeout(messageTimer);
-  messageTimer = setTimeout(() => store.setMessage(null), 3500);
+  messageTimer = setTimeout(() => store.setMessage(null), durationMs);
 }
 
 /** Selected elements plus the labels inside selected shapes. */
@@ -236,7 +237,17 @@ export const CLIPBOARD_TYPE = 'local-whiteboard/clipboard';
 export function selectionAsClipboardText(store: Store): string | null {
   const els = selectedWithLabels(store);
   if (els.length === 0) return null;
-  return JSON.stringify({ type: CLIPBOARD_TYPE, elements: els });
+  const files = usedFiles(els, store.getState().files);
+  return JSON.stringify({ type: CLIPBOARD_TYPE, elements: els, ...(Object.keys(files).length ? { files } : {}) });
+}
+
+/** Does this clipboard text hold board elements (ours or Excalidraw's)? */
+export function isSceneText(text: string): boolean {
+  try {
+    return sceneFromData(JSON.parse(text)) !== null;
+  } catch {
+    return false;
+  }
 }
 
 /** World point where pasted things should go: under the mouse, else the screen center. */
@@ -254,6 +265,7 @@ export function pasteText(store: Store, text: string): void {
   }
 
   if (scene && scene.elements.length > 0) {
+    store.addFiles(scene.files);
     const b = getCommonBounds(scene.elements)!;
     const [tx, ty] = pasteTarget(store);
     const offset: Point = [tx - (b.minX + b.maxX) / 2, ty - (b.minY + b.maxY) / 2];
@@ -285,7 +297,7 @@ export function pasteText(store: Store, text: string): void {
 
 export async function saveBoard(store: Store, saveAs = false): Promise<void> {
   try {
-    const result = await saveToFile(store.getCommitted(), store.getState().viewport, saveAs);
+    const result = await saveToFile(store.getCommitted(), store.getState().viewport, store.getState().files, saveAs);
     if (result === 'saved') notify(store, 'Saved');
     if (result === 'downloaded') notify(store, 'Downloaded board.whiteboard.json');
   } catch (e) {
@@ -295,6 +307,7 @@ export async function saveBoard(store: Store, saveAs = false): Promise<void> {
 
 /** Replace the board with a loaded scene (undoable). */
 function loadScene(store: Store, scene: LoadedScene): void {
+  store.addFiles(scene.files);
   store.setEditingText(null);
   store.setTool('select');
   store.commit(scene.elements);
@@ -322,6 +335,57 @@ export async function openDroppedFile(store: Store, file: File): Promise<void> {
   }
 }
 
+// ---------- Images ----------
+
+/**
+ * Add pictures to the board: the first centered on `at` (default: under the mouse or the
+ * screen center), the others to its right. Big pictures are scaled down before storing.
+ */
+export async function insertImageFiles(store: Store, files: readonly File[], at?: Point): Promise<void> {
+  const images = files.filter(isImageFile);
+  if (images.length === 0) return;
+  const created: WhiteboardElement[] = [];
+  const failed: string[] = [];
+  let [x, y] = at ?? pasteTarget(store);
+  for (const file of images) {
+    try {
+      const prepared = await prepareImage(file);
+      store.addFiles({ [prepared.fileId]: prepared.file });
+      // Show it at its natural size, but no bigger than about 60% of the screen.
+      const { zoom } = store.getState().viewport;
+      const limit = (Math.min(window.innerWidth, window.innerHeight) * 0.6) / zoom;
+      const scale = Math.min(1, limit / Math.max(prepared.width, prepared.height));
+      const w = prepared.width * scale;
+      const h = prepared.height * scale;
+      const el = createImageElement(prepared.fileId, [x - (created.length === 0 ? w / 2 : 0), y - h / 2], w, h);
+      if (store.getState().style.opacity < 100) el.opacity = store.getState().style.opacity;
+      created.push(el);
+      x = el.x + w + 20;
+    } catch (e) {
+      failed.push(`${file.name}: ${(e as Error).message}`);
+    }
+  }
+  if (created.length > 0) {
+    store.setTool('select');
+    store.commit([...store.getState().elements, ...created]);
+    store.setSelection(created.map((el) => el.id));
+  }
+  if (failed.length > 0) notify(store, `Could not add ${failed.join('; ')}`);
+}
+
+/** Ask for picture files and add them to the board. */
+export function pickImages(store: Store): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.multiple = true;
+  input.addEventListener('change', () => {
+    const files = [...(input.files ?? [])];
+    if (files.length > 0) void insertImageFiles(store, files, screenToWorld(screenCenter(), store.getState().viewport));
+  });
+  input.click();
+}
+
 /** Export the selection if there is one, otherwise the whole board. */
 function elementsToExport(store: Store): readonly WhiteboardElement[] {
   const selected = selectedWithLabels(store);
@@ -332,7 +396,7 @@ export async function exportPng(store: Store): Promise<void> {
   const els = elementsToExport(store);
   if (els.length === 0) return notify(store, 'Nothing to export');
   try {
-    downloadBlob(await exportToPngBlob(els), 'board.png');
+    downloadBlob(await exportToPngBlob(els, store.getState().files), 'board.png');
   } catch (e) {
     notify(store, `Could not export: ${(e as Error).message}`);
   }
@@ -341,7 +405,7 @@ export async function exportPng(store: Store): Promise<void> {
 export function exportSvg(store: Store): void {
   const els = elementsToExport(store);
   if (els.length === 0) return notify(store, 'Nothing to export');
-  downloadBlob(new Blob([exportToSvg(els)], { type: 'image/svg+xml' }), 'board.svg');
+  downloadBlob(new Blob([exportToSvg(els, store.getState().files)], { type: 'image/svg+xml' }), 'board.svg');
 }
 
 /** Clear the board (undoable with Ctrl+Z). */

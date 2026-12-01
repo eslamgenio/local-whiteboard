@@ -115,7 +115,7 @@ function replaceById(
 
 /** Whether resizing keeps proportions without Shift (Shift then frees them). */
 function keepsAspectByDefault(elements: readonly WhiteboardElement[]): boolean {
-  return elements.length > 0 && elements.every((el) => (el.type as string) === 'image');
+  return elements.length > 0 && elements.every((el) => el.type === 'image');
 }
 
 /** Copy of a line/arrow with one end (0 = start, 1 = end) moved and (un)attached. */

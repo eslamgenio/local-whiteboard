@@ -9,10 +9,13 @@ import {
   editShapeLabel,
   exportPng,
   groupSelected,
+  insertImageFiles,
+  isSceneText,
   nudgeSelected,
   openBoard,
   openDroppedFile,
   pasteText,
+  pickImages,
   redo,
   resetZoom,
   saveBoard,
@@ -26,7 +29,8 @@ import {
   zoomBy,
   zoomToFit,
 } from './actions';
-import { isShape } from './geometry';
+import { isShape, screenToWorld } from './geometry';
+import { isImageFile } from './images';
 import type { Store } from './store';
 import type { Tool } from './types';
 
@@ -55,6 +59,7 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['P / 7', 'Pen (freehand)'],
   ['T / 8  or double-click', 'Text'],
   ['E / 0', 'Eraser'],
+  ['9', 'Insert image (or paste / drop one)'],
   ['Q', 'Lock tool (keep drawing)'],
   ['Double-click shape / Enter', 'Type text inside a shape'],
   ['Shift while drawing', 'Square / circle / 45° lines'],
@@ -147,6 +152,7 @@ export function attachShortcuts(store: Store): () => void {
 
     if (e.shiftKey) return;
     if (key === 'q') return run(() => toggleToolLock(store));
+    if (key === '9') return run(() => pickImages(store));
     for (const [tool, keys] of Object.entries(TOOL_KEYS) as [Tool, { letter: string; number?: string }][]) {
       if (key === keys.letter || key === keys.number) return run(() => store.setTool(tool));
     }
@@ -169,22 +175,35 @@ export function attachShortcuts(store: Store): () => void {
   function onPaste(e: ClipboardEvent): void {
     if (isTyping(e.target) || store.getState().editingText || !e.clipboardData) return;
     const text = e.clipboardData.getData('text/plain');
+    // A copied picture (e.g. a screenshot) arrives as a file; board elements arrive as text.
+    const images = [...e.clipboardData.files].filter(isImageFile);
+    if (images.length > 0 && !isSceneText(text)) {
+      e.preventDefault();
+      void insertImageFiles(store, images);
+      return;
+    }
     if (text) {
       e.preventDefault();
       pasteText(store, text);
     }
   }
 
-  // Drop a .json / .excalidraw file anywhere to open it.
+  // Drop pictures to add them where they are dropped; drop a .json / .excalidraw file to open it.
   function onDragOver(e: DragEvent): void {
     if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
   }
 
   function onDrop(e: DragEvent): void {
-    const file = e.dataTransfer?.files[0];
-    if (!file) return;
+    const files = [...(e.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
     e.preventDefault();
-    void openDroppedFile(store, file);
+    const images = files.filter(isImageFile);
+    if (images.length > 0) {
+      const at = screenToWorld([e.clientX, e.clientY], store.getState().viewport);
+      void insertImageFiles(store, images, at);
+      return;
+    }
+    void openDroppedFile(store, files[0]);
   }
 
   window.addEventListener('keydown', onKeyDown);

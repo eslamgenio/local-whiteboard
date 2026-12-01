@@ -6,6 +6,7 @@ import { bakeRotation, isShape, normalizeAngle } from './geometry';
 import { measureText } from './text';
 import type {
   Arrowhead,
+  BinaryFile,
   Binding,
   FillStyle,
   LinearElement,
@@ -17,6 +18,8 @@ import type {
 
 export interface ImportResult {
   elements: WhiteboardElement[];
+  /** Picture data of the imported images. */
+  files: Record<string, BinaryFile>;
   warnings: string[];
 }
 
@@ -55,9 +58,13 @@ function isRounded(r: Raw): boolean {
   return r.strokeSharpness === 'round';
 }
 
-export function convertExcalidraw(data: Raw): ImportResult {
+/**
+ * Convert Excalidraw data. `files` is its (already validated) `files` map with the image data.
+ */
+export function convertExcalidraw(data: Raw, files: Record<string, BinaryFile> = {}): ImportResult {
   const raw = Array.isArray(data.elements) ? data.elements : [];
   const out: WhiteboardElement[] = [];
+  const usedFiles: Record<string, BinaryFile> = {};
   const report = new Report();
   let skipped = 0;
   const skippedTypes = new Set<string>();
@@ -210,6 +217,31 @@ export function convertExcalidraw(data: Raw): ImportResult {
         });
         break;
       }
+      case 'image': {
+        if (!isNum(r.width) || !isNum(r.height) || !isStr(r.fileId)) {
+          skipped++;
+          break;
+        }
+        const file = files[r.fileId];
+        if (!file) {
+          report.add('{n} image(s) skipped because the file has no picture data for them');
+          break;
+        }
+        if (Array.isArray(r.scale) && r.scale.some((v) => isNum(v) && v < 0)) {
+          report.add('{n} flipped image(s) imported unflipped');
+        }
+        if (isObj(r.crop)) report.add('{n} cropped image(s) imported uncropped');
+        usedFiles[r.fileId] = file;
+        out.push({
+          ...base,
+          ...rotation,
+          type: 'image',
+          width: Math.abs(r.width),
+          height: Math.abs(r.height),
+          fileId: r.fileId,
+        });
+        break;
+      }
       case 'frame':
       case 'magicframe':
         report.add('{n} frame(s) skipped (the drawings inside them were kept)');
@@ -240,5 +272,5 @@ export function convertExcalidraw(data: Raw): ImportResult {
     warnings.push(`${skipped} unsupported element(s) skipped${kinds}`);
   }
   warnings.push(...report.messages());
-  return { elements: out, warnings };
+  return { elements: out, files: usedFiles, warnings };
 }

@@ -5,6 +5,7 @@ import type {
   Arrowhead,
   ElementType,
   FillStyle,
+  ImageElement,
   LinearElement,
   Point,
   StrokeStyle,
@@ -65,7 +66,7 @@ export const alphaOf = (el: WhiteboardElement): number =>
 
 /** A new zero-size element at world point `at`, styled with `style`. */
 export function createElement(
-  type: Exclude<ElementType, 'text'>,
+  type: Exclude<ElementType, 'text' | 'image'>,
   at: Point,
   style: Style,
 ): WhiteboardElement {
@@ -193,4 +194,22 @@ export function applyStyle(el: WhiteboardElement, patch: Partial<Style>): Whiteb
     }
   }
   return next;
+}
+
+/** A picture element showing file `fileId`, with its top-left corner at `at`. */
+export function createImageElement(fileId: string, at: Point, width: number, height: number): ImageElement {
+  return {
+    id: newId(),
+    type: 'image',
+    x: at[0],
+    y: at[1],
+    width,
+    height,
+    fileId,
+    strokeColor: 'transparent',
+    fillColor: 'transparent',
+    strokeWidth: 1,
+    sketchy: false,
+    seed: newSeed(),
+  };
 }

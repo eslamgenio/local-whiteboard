@@ -24,8 +24,17 @@ import {
   worldToScreen,
 } from './geometry';
 import { GRID_SIZE } from './arrange';
+import { getLoadedImage } from './images';
 import { LINE_HEIGHT, fontString } from './text';
-import type { Arrowhead, Bounds, LinearElement, Point, Viewport, WhiteboardElement } from './types';
+import type {
+  Arrowhead,
+  BinaryFiles,
+  Bounds,
+  LinearElement,
+  Point,
+  Viewport,
+  WhiteboardElement,
+} from './types';
 
 type RoughGenerator = ReturnType<typeof rough.generator>;
 export type Drawable = ReturnType<RoughGenerator['rectangle']>;
@@ -273,7 +282,31 @@ export function freedrawPath(points: Point[]): string {
   return `${d} L ${lx} ${ly}`;
 }
 
-export function drawElement(ctx: CanvasRenderingContext2D, rc: RoughCanvas, el: WhiteboardElement): void {
+/** Light box with a picture icon, drawn while an image loads or when its data is missing. */
+function drawImagePlaceholder(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.fillStyle = '#f1f3f5';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = '#ced4da';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0, 0, w, h);
+  const s = Math.min(w, h) * 0.3;
+  if (s < 6) return;
+  const [cx, cy] = [w / 2, h / 2];
+  ctx.beginPath();
+  ctx.moveTo(cx - s / 2, cy + s / 3);
+  ctx.lineTo(cx - s / 6, cy - s / 6);
+  ctx.lineTo(cx + s / 8, cy + s / 8);
+  ctx.lineTo(cx + s / 4, cy);
+  ctx.lineTo(cx + s / 2, cy + s / 3);
+  ctx.stroke();
+}
+
+export function drawElement(
+  ctx: CanvasRenderingContext2D,
+  rc: RoughCanvas,
+  el: WhiteboardElement,
+  files: BinaryFiles = {},
+): void {
   ctx.save();
   ctx.globalAlpha = alphaOf(el);
   const angle = angleOf(el);
@@ -302,6 +335,12 @@ export function drawElement(ctx: CanvasRenderingContext2D, rc: RoughCanvas, el: 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.stroke(new Path2D(freedrawPath(el.points)));
+      break;
+    }
+    case 'image': {
+      const img = getLoadedImage(el.fileId, files[el.fileId]);
+      if (img) ctx.drawImage(img, 0, 0, el.width, el.height);
+      else drawImagePlaceholder(ctx, el.width, el.height);
       break;
     }
     default:
@@ -333,6 +372,8 @@ export interface RenderOptions {
   /** Draw the snapping grid. */
   grid?: boolean;
   background?: string | null;
+  /** Image data for image elements. */
+  files?: BinaryFiles;
 }
 
 export function renderScene(
@@ -363,7 +404,7 @@ export function renderScene(
   for (const el of elements) {
     if (el.id === opts.hiddenId) continue;
     if (!boundsIntersect(getElementBounds(el), visible)) continue; // skip off-screen elements
-    drawElement(ctx, rc, el);
+    drawElement(ctx, rc, el, opts.files);
   }
 
   // Screen space: selection UI should stay the same size at any zoom.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { notify } from './actions';
 import { attachAutosave, store, useAppState } from './appStore';
 import { attachFileLaunch, registerServiceWorker } from './pwa';
 import { BoardCanvas, TextEditor } from './components/Board';
@@ -22,7 +23,14 @@ export default function App() {
 
   useEffect(() => {
     const detachShortcuts = attachShortcuts(store);
-    const detachAutosave = attachAutosave(store);
+    const detachAutosave = attachAutosave(store, 300, () =>
+      notify(
+        store,
+        'This board is too big for the browser’s autosave (pictures take a lot of space). ' +
+          'Open a boards folder (Boards panel) or save it to a file so changes are not lost.',
+        12000,
+      ),
+    );
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
