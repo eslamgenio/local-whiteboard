@@ -11,6 +11,7 @@ import {
   groupSelected,
   insertImageFiles,
   isSceneText,
+  libraryHooks,
   nudgeSelected,
   openBoard,
   openDroppedFile,
@@ -82,6 +83,7 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['Shift + 1', 'Zoom to fit'],
   ['Ctrl + S / Ctrl + Shift + S', 'Save / Save as'],
   ['Ctrl + O  or drop a file', 'Open (.json or .excalidraw)'],
+  ['Drop several files', 'Import them into the boards folder'],
   ['Ctrl + Shift + E', 'Export PNG'],
   ['Ctrl + Delete', 'Clear board'],
   ['Escape', 'Deselect / cancel'],
@@ -89,13 +91,25 @@ export const SHORTCUT_HELP: [string, string][] = [
 
 function isTyping(target: EventTarget | null): boolean {
   const t = target as HTMLElement | null;
-  return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  return (
+    !!t &&
+    (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+  );
+}
+
+/** A slider or dropdown of the style panel has focus: it keeps plain keys, but Ctrl shortcuts still work. */
+function isPanelControl(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null;
+  return (
+    !!t && (t.tagName === 'SELECT' || (t.tagName === 'INPUT' && (t as HTMLInputElement).type === 'range'))
+  );
 }
 
 export function attachShortcuts(store: Store): () => void {
   function onKeyDown(e: KeyboardEvent): void {
-    if (isTyping(e.target) || store.getState().editingText) return;
     const ctrl = e.ctrlKey || e.metaKey;
+    if (store.getState().editingText) return;
+    if (isTyping(e.target) && !(ctrl && isPanelControl(e.target))) return;
     const key = e.key.toLowerCase();
 
     const run = (fn: () => void) => {
@@ -203,6 +217,8 @@ export function attachShortcuts(store: Store): () => void {
       void insertImageFiles(store, images, at);
       return;
     }
+    // With a boards folder, dropped boards are imported into it (never overwriting a file).
+    if (libraryHooks.importFiles?.(files)) return;
     void openDroppedFile(store, files[0]);
   }
 

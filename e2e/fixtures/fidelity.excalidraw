@@ -1,0 +1,287 @@
+{
+  "type": "excalidraw",
+  "version": 2,
+  "source": "https://excalidraw.com",
+  "elements": [
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#a5d8ff",
+      "fillStyle": "cross-hatch",
+      "strokeWidth": 2,
+      "strokeStyle": "dashed",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": {
+        "type": 3
+      },
+      "id": "dashed",
+      "type": "rectangle",
+      "x": 0,
+      "y": 0,
+      "width": 200,
+      "height": 100,
+      "seed": 11
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#ffec99",
+      "fillStyle": "zigzag",
+      "strokeWidth": 2,
+      "strokeStyle": "dotted",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "dotted",
+      "type": "ellipse",
+      "x": 260,
+      "y": 0,
+      "width": 160,
+      "height": 100,
+      "seed": 12
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#b2f2bb",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0.4,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": [
+        {
+          "id": "tiltedLabel",
+          "type": "text"
+        }
+      ],
+      "roundness": {
+        "type": 2
+      },
+      "id": "tilted",
+      "type": "diamond",
+      "x": 480,
+      "y": -10,
+      "width": 160,
+      "height": 120,
+      "seed": 13
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "tiltedLabel",
+      "type": "text",
+      "x": 520,
+      "y": 35,
+      "width": 80,
+      "height": 25,
+      "text": "Rotated",
+      "originalText": "Rotated",
+      "fontSize": 20,
+      "fontFamily": 1,
+      "textAlign": "center",
+      "verticalAlign": "middle",
+      "containerId": "tilted",
+      "seed": 14
+    },
+    {
+      "strokeColor": "#e03131",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": {
+        "type": 2
+      },
+      "id": "both",
+      "type": "arrow",
+      "x": 0,
+      "y": 200,
+      "width": 400,
+      "height": 60,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          200,
+          60
+        ],
+        [
+          400,
+          0
+        ]
+      ],
+      "startArrowhead": "triangle",
+      "endArrowhead": "dot",
+      "seed": 15
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "dashed",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "bar",
+      "type": "arrow",
+      "x": 0,
+      "y": 320,
+      "width": 300,
+      "height": 0,
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          300,
+          0
+        ]
+      ],
+      "startArrowhead": "bar",
+      "endArrowhead": "arrow",
+      "seed": 16
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": -0.2,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "note",
+      "type": "text",
+      "x": 480,
+      "y": 200,
+      "width": 200,
+      "height": 25,
+      "text": "Centered note",
+      "originalText": "Centered note",
+      "fontSize": 20,
+      "fontFamily": 2,
+      "textAlign": "center",
+      "verticalAlign": "top",
+      "seed": 17
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "#e03131",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 40,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "faded",
+      "type": "rectangle",
+      "x": 480,
+      "y": 300,
+      "width": 120,
+      "height": 60,
+      "seed": 18
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0.2,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "pic",
+      "type": "image",
+      "x": 660,
+      "y": 280,
+      "width": 120,
+      "height": 90,
+      "fileId": "file-1",
+      "status": "saved",
+      "scale": [
+        1,
+        1
+      ],
+      "seed": 19
+    },
+    {
+      "strokeColor": "#1e1e1e",
+      "backgroundColor": "transparent",
+      "fillStyle": "hachure",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 1,
+      "opacity": 100,
+      "angle": 0,
+      "groupIds": [],
+      "isDeleted": false,
+      "boundElements": null,
+      "roundness": null,
+      "id": "frame-1",
+      "type": "frame",
+      "x": -20,
+      "y": -40,
+      "width": 840,
+      "height": 440,
+      "name": "Frame",
+      "seed": 20
+    }
+  ],
+  "appState": {
+    "viewBackgroundColor": "#ffffff"
+  },
+  "files": {
+    "file-1": {
+      "mimeType": "image/png",
+      "id": "file-1",
+      "dataURL": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAYAAABe3VzdAAAAQElEQVR4nO3OMQ0AMAgAMGxMBtJmESVzwkzwkPTo33iZPelkjQpBQUFBQUFBweXBmz3p3BolKCgoKCgoKLg7+AEhhKi3l0v8VAAAAABJRU5ErkJggg==",
+      "created": 1
+    }
+  }
+}

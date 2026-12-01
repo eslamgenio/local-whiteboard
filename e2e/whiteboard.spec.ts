@@ -231,7 +231,7 @@ test.describe('files', () => {
 
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      page.getByRole('button', { name: 'Open' }).click(),
+      page.getByRole('button', { name: 'Open', exact: true }).click(),
     ]);
     await chooser.setFiles(path);
     await expect.poll(async () => (await board(page)).elements.length).toBe(1);

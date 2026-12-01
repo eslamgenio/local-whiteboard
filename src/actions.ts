@@ -19,6 +19,19 @@ import type { AlignMode, Point, ShapeElement, Style, TextEditing, WhiteboardElem
 
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
+/**
+ * Set by the boards library (library.ts) when a boards folder is in use, so file commands
+ * here can work with it without importing it.
+ */
+export const libraryHooks: {
+  /** Save the open folder board now. Resolves false when no folder board is open. */
+  saveNow?: () => Promise<boolean>;
+  /** Called before a file from outside the folder replaces the canvas. */
+  beforeExternalLoad?: () => void;
+  /** Import board files into the folder. Returns null when no folder is connected. */
+  importFiles?: (files: File[]) => Promise<boolean> | null;
+} = {};
+
 export function notify(store: Store, message: string, durationMs = 3500): void {
   store.setMessage(message);
   clearTimeout(messageTimer);
@@ -205,7 +218,9 @@ export function commitTextEditing(store: Store, text: string): void {
   } else if (exists) {
     // Keep everything else (groups, rotation, opacity…); the alignment decides which edge stays put.
     store.commit(
-      elements.map((el) => (el.id === ed.id && el.type === 'text' ? remeasureText({ ...el, text: trimmed }) : el)),
+      elements.map((el) =>
+        el.id === ed.id && el.type === 'text' ? remeasureText({ ...el, text: trimmed }) : el,
+      ),
     );
   } else {
     const el = createTextElement(ed.id, trimmed, [ed.x, ed.y], ed.fontSize, ed.color, ed.sketchy);
@@ -238,7 +253,11 @@ export function selectionAsClipboardText(store: Store): string | null {
   const els = selectedWithLabels(store);
   if (els.length === 0) return null;
   const files = usedFiles(els, store.getState().files);
-  return JSON.stringify({ type: CLIPBOARD_TYPE, elements: els, ...(Object.keys(files).length ? { files } : {}) });
+  return JSON.stringify({
+    type: CLIPBOARD_TYPE,
+    elements: els,
+    ...(Object.keys(files).length ? { files } : {}),
+  });
 }
 
 /** Does this clipboard text hold board elements (ours or Excalidraw's)? */
@@ -297,7 +316,17 @@ export function pasteText(store: Store, text: string): void {
 
 export async function saveBoard(store: Store, saveAs = false): Promise<void> {
   try {
-    const result = await saveToFile(store.getCommitted(), store.getState().viewport, store.getState().files, saveAs);
+    // A board from the boards folder is saved into its own file (Shift = save a copy elsewhere).
+    if (!saveAs && libraryHooks.saveNow && (await libraryHooks.saveNow())) {
+      notify(store, 'Saved');
+      return;
+    }
+    const result = await saveToFile(
+      store.getCommitted(),
+      store.getState().viewport,
+      store.getState().files,
+      saveAs,
+    );
     if (result === 'saved') notify(store, 'Saved');
     if (result === 'downloaded') notify(store, 'Downloaded board.whiteboard.json');
   } catch (e) {
@@ -307,6 +336,7 @@ export async function saveBoard(store: Store, saveAs = false): Promise<void> {
 
 /** Replace the board with a loaded scene (undoable). */
 function loadScene(store: Store, scene: LoadedScene): void {
+  libraryHooks.beforeExternalLoad?.();
   store.addFiles(scene.files);
   store.setEditingText(null);
   store.setTool('select');
@@ -357,7 +387,12 @@ export async function insertImageFiles(store: Store, files: readonly File[], at?
       const scale = Math.min(1, limit / Math.max(prepared.width, prepared.height));
       const w = prepared.width * scale;
       const h = prepared.height * scale;
-      const el = createImageElement(prepared.fileId, [x - (created.length === 0 ? w / 2 : 0), y - h / 2], w, h);
+      const el = createImageElement(
+        prepared.fileId,
+        [x - (created.length === 0 ? w / 2 : 0), y - h / 2],
+        w,
+        h,
+      );
       if (store.getState().style.opacity < 100) el.opacity = store.getState().style.opacity;
       created.push(el);
       x = el.x + w + 20;
@@ -381,7 +416,8 @@ export function pickImages(store: Store): void {
   input.multiple = true;
   input.addEventListener('change', () => {
     const files = [...(input.files ?? [])];
-    if (files.length > 0) void insertImageFiles(store, files, screenToWorld(screenCenter(), store.getState().viewport));
+    if (files.length > 0)
+      void insertImageFiles(store, files, screenToWorld(screenCenter(), store.getState().viewport));
   });
   input.click();
 }

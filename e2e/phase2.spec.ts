@@ -224,19 +224,21 @@ test.describe('Excalidraw files', () => {
       Object.defineProperty(window, 'showOpenFilePicker', { value: undefined });
     });
     await page.reload();
+    await expect(page.getByTestId('whiteboard-canvas')).toBeVisible();
   });
 
   test('open a .excalidraw file', async ({ page }) => {
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
-      page.getByRole('button', { name: 'Open' }).click(),
+      page.getByRole('button', { name: 'Open', exact: true }).click(),
     ]);
     await chooser.setFiles(fileURLToPath(new URL('./fixtures/sample.excalidraw', import.meta.url)));
     await expect.poll(async () => (await board(page)).elements.length).toBe(4);
     const s = await board(page);
     expect(s.elements.map((e) => e.type)).toEqual(['rectangle', 'text', 'diamond', 'arrow']);
     expect(s.elements[1].text).toBe('Start here');
-    await expect(page.getByRole('status')).toContainText('1 unsupported element');
+    // The file's image has no picture data in the file, so it is skipped (and reported).
+    await expect(page.getByRole('status')).toContainText('1 image(s) skipped');
   });
 });
 

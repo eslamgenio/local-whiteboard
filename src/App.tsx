@@ -4,7 +4,9 @@ import { attachAutosave, store, useAppState } from './appStore';
 import { attachFileLaunch, registerServiceWorker } from './pwa';
 import { BoardCanvas, TextEditor } from './components/Board';
 import { EmptyHint, HelpPanel, MenuBar, Toast, ZoomControls } from './components/Controls';
+import { Sidebar } from './components/Sidebar';
 import { StylePanel } from './components/StylePanel';
+import { attachLibrary, initLibrary } from './library';
 import { Toolbar } from './components/Toolbar';
 import { attachShortcuts } from './shortcuts';
 
@@ -19,6 +21,12 @@ export default function App() {
   useEffect(() => {
     registerServiceWorker();
     attachFileLaunch(store);
+  }, []);
+
+  useEffect(() => {
+    const detach = attachLibrary(store);
+    void initLibrary(store); // reconnect the boards folder chosen before, if any
+    return detach;
   }, []);
 
   useEffect(() => {
@@ -55,6 +63,7 @@ export default function App() {
         <StylePanel />
       </div>
       <Toolbar />
+      <Sidebar />
       <ZoomControls />
       <HelpPanel open={helpOpen} onToggle={() => setHelpOpen((open) => !open)} />
       <Toast />
