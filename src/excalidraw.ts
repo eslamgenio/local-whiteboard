@@ -53,6 +53,9 @@ export function convertExcalidraw(data: Raw): ImportResult {
       strokeWidth: isNum(r.strokeWidth) && r.strokeWidth > 0 ? r.strokeWidth : 2,
       sketchy: !isNum(r.roughness) || r.roughness > 0,
       seed: isNum(r.seed) && r.seed > 0 ? Math.floor(r.seed) : newSeed(),
+      ...(Array.isArray(r.groupIds) && r.groupIds.length > 0 && r.groupIds.every(isStr)
+        ? { groupIds: [...(r.groupIds as string[])] }
+        : {}),
     };
 
     switch (r.type) {
@@ -136,7 +139,12 @@ export function convertExcalidraw(data: Raw): ImportResult {
           // Keep centered free text visually in place (we draw free text left-aligned).
           el.x += (r.width - measureText(text, fontSize, sketchy).width) / 2;
         }
-        out.push({ ...el, seed: base.seed });
+        // Labels follow their shape, so only free text keeps Excalidraw's groups.
+        out.push({
+          ...el,
+          seed: base.seed,
+          ...(!containerId && base.groupIds ? { groupIds: base.groupIds } : {}),
+        });
         break;
       }
       default:

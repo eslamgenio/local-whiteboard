@@ -31,6 +31,11 @@ const binding = (v: unknown): Binding | undefined =>
     ? { elementId: (v as Raw).elementId as string }
     : undefined;
 
+/** `{ groupIds }` if the value is a non-empty list of strings, otherwise `{}`. */
+export function groupIdsOf(v: unknown): { groupIds?: string[] } {
+  return Array.isArray(v) && v.length > 0 && v.every(isStr) ? { groupIds: [...v] } : {};
+}
+
 function sanitizeElement(raw: unknown): WhiteboardElement | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const r = raw as Raw;
@@ -44,6 +49,7 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
     strokeWidth: isNum(r.strokeWidth) && r.strokeWidth > 0 ? r.strokeWidth : 2,
     sketchy: r.sketchy !== false,
     seed: isNum(r.seed) && r.seed > 0 ? Math.floor(r.seed) : 1,
+    ...groupIdsOf(r.groupIds),
   };
   switch (r.type) {
     case 'rectangle':
@@ -241,6 +247,12 @@ function pickFileWithInput(): Promise<File | null> {
     input.addEventListener('cancel', () => resolve(null));
     input.click();
   });
+}
+
+/** Save back into this file on the next Ctrl+S (used when Windows opens a .json with the app). */
+export function rememberFileHandle(handle: unknown): void {
+  const h = handle as Partial<PickedFileHandle> | null;
+  currentHandle = h && typeof h.createWritable === 'function' ? (h as PickedFileHandle) : null;
 }
 
 /** Forget the current file so the next save asks for a location (used by "Clear"). */

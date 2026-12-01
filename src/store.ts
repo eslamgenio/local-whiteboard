@@ -8,7 +8,13 @@
 // shapes and attached arrows connected.
 
 import { normalizeScene } from './scene';
-import type { Bounds, Point, Style, TextEditing, Tool, Viewport, WhiteboardElement } from './types';
+import type { Bounds, Point, Style, TextEditing, Theme, Tool, Viewport, WhiteboardElement } from './types';
+
+/** User preferences kept across sessions (separately from the board). */
+export interface Preferences {
+  gridOn: boolean;
+  theme: Theme;
+}
 
 export interface AppState {
   elements: readonly WhiteboardElement[];
@@ -17,6 +23,9 @@ export interface AppState {
   tool: Tool;
   /** Keep the current drawing tool after drawing (instead of going back to Select). */
   toolLocked: boolean;
+  /** Show the grid and snap to it. */
+  gridOn: boolean;
+  theme: Theme;
   style: Style;
   selectionBox: Bounds | null;
   /** Shape highlighted because an arrow end would attach to it. */
@@ -50,7 +59,11 @@ export class Store {
   /** Last pointer position over the canvas (screen px). Not part of state: changes too often. */
   pointerScreen: Point | null = null;
 
-  constructor(initial?: { elements?: readonly WhiteboardElement[]; viewport?: Viewport }) {
+  constructor(initial?: {
+    elements?: readonly WhiteboardElement[];
+    viewport?: Viewport;
+    preferences?: Partial<Preferences>;
+  }) {
     this.committed = normalizeScene(initial?.elements ?? []);
     this.state = {
       elements: this.committed,
@@ -58,6 +71,8 @@ export class Store {
       viewport: initial?.viewport ?? DEFAULT_VIEWPORT,
       tool: 'select',
       toolLocked: false,
+      gridOn: initial?.preferences?.gridOn ?? false,
+      theme: initial?.preferences?.theme ?? 'light',
       style: DEFAULT_STYLE,
       selectionBox: null,
       bindingHighlightId: null,
@@ -148,6 +163,14 @@ export class Store {
 
   setToolLocked(toolLocked: boolean): void {
     this.set({ toolLocked });
+  }
+
+  setGridOn(gridOn: boolean): void {
+    this.set({ gridOn });
+  }
+
+  setTheme(theme: Theme): void {
+    this.set({ theme });
   }
 
   setStyle(patch: Partial<Style>): void {

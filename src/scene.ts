@@ -156,6 +156,7 @@ export function withLabels(elements: readonly WhiteboardElement[], ids: readonly
  */
 export function cloneElements(elements: readonly WhiteboardElement[], offset: Point): WhiteboardElement[] {
   const ids = new Map(elements.map((el) => [el.id, newId()]));
+  const groups = new Map<string, string>(); // old group id -> new group id, so copies form their own groups
   return elements.map((el): WhiteboardElement => {
     const copy: WhiteboardElement = { ...el, id: ids.get(el.id)!, x: el.x + offset[0], y: el.y + offset[1] };
     if (copy.type === 'text' && copy.containerId !== undefined) {
@@ -171,6 +172,12 @@ export function cloneElements(elements: readonly WhiteboardElement[], offset: Po
       const mapped = ids.get(copy.boundTextId);
       if (mapped) copy.boundTextId = mapped;
       else delete copy.boundTextId;
+    }
+    if (copy.groupIds?.length) {
+      copy.groupIds = copy.groupIds.map((g) => {
+        if (!groups.has(g)) groups.set(g, newId());
+        return groups.get(g)!;
+      });
     }
     if (isConnector(copy)) {
       for (const key of ['startBinding', 'endBinding'] as const) {

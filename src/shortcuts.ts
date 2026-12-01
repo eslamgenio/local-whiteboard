@@ -1,12 +1,14 @@
 // Global keyboard shortcuts, clipboard events and file drag-and-drop.
 
 import {
+  alignSelected,
   changeLayer,
   clearBoard,
   deleteSelected,
   duplicateSelected,
   editShapeLabel,
   exportPng,
+  groupSelected,
   nudgeSelected,
   openBoard,
   openDroppedFile,
@@ -16,8 +18,11 @@ import {
   saveBoard,
   selectAll,
   selectionAsClipboardText,
+  toggleGrid,
+  toggleTheme,
   toggleToolLock,
   undo,
+  ungroupSelected,
   zoomBy,
   zoomToFit,
 } from './actions';
@@ -61,6 +66,10 @@ export const SHORTCUT_HELP: [string, string][] = [
   ['Arrow keys (+ Shift)', 'Nudge 1px (10px)'],
   ['Ctrl + ] / [', 'Bring forward / send backward'],
   ['Ctrl + Shift + ] / [', 'Bring to front / send to back'],
+  ['Ctrl + G / Ctrl + Shift + G', 'Group / ungroup'],
+  ['Ctrl + Shift + arrow keys', 'Align left / right / top / bottom'],
+  ["Ctrl + '", 'Show grid and snap to it'],
+  ['Alt + Shift + D', 'Dark / light mode'],
   ['Ctrl + Z', 'Undo'],
   ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
   ['Ctrl + wheel, Ctrl + = / -', 'Zoom'],
@@ -101,11 +110,18 @@ export function attachShortcuts(store: Store): () => void {
       if (key === '=' || key === '+') return run(() => zoomBy(store, 1.2));
       if (key === '-') return run(() => zoomBy(store, 1 / 1.2));
       if (key === 'delete') return run(() => clearBoard(store));
+      if (key === 'g') return run(() => (e.shiftKey ? ungroupSelected(store) : groupSelected(store)));
+      if (e.code === 'Quote') return run(() => toggleGrid(store));
+      if (e.shiftKey && key === 'arrowleft') return run(() => alignSelected(store, 'left'));
+      if (e.shiftKey && key === 'arrowright') return run(() => alignSelected(store, 'right'));
+      if (e.shiftKey && key === 'arrowup') return run(() => alignSelected(store, 'top'));
+      if (e.shiftKey && key === 'arrowdown') return run(() => alignSelected(store, 'bottom'));
       // e.code is layout-independent; with Shift, "]" may arrive as "}".
       if (e.code === 'BracketRight') return run(() => changeLayer(store, e.shiftKey ? 'front' : 'forward'));
       if (e.code === 'BracketLeft') return run(() => changeLayer(store, e.shiftKey ? 'back' : 'backward'));
       return; // let Ctrl+C / X / V reach the clipboard events below
     }
+    if (e.altKey && e.shiftKey && e.code === 'KeyD') return run(() => toggleTheme(store));
     if (e.altKey) return;
 
     if (e.shiftKey && e.code === 'Digit1') return run(() => zoomToFit(store));

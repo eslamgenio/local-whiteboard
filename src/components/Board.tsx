@@ -26,6 +26,7 @@ export function BoardCanvas() {
         selectedIds: s.selectedIds,
         selectionBox: s.selectionBox,
         bindingHighlightId: s.bindingHighlightId,
+        grid: s.gridOn,
         hiddenId: s.editingText?.id,
         background: BACKGROUND,
       });

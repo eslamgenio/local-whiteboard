@@ -1,21 +1,55 @@
-// The one app-wide store, restored from autosave, plus the autosave wiring.
+// The one app-wide store, restored from autosave, plus autosave and preference wiring.
 
 import { useSyncExternalStore } from 'react';
 import { loadFromStorage, saveToStorage } from './persistence';
-import { Store, type AppState } from './store';
+import { Store, type AppState, type Preferences } from './store';
 
-export const store = new Store(loadFromStorage() ?? undefined);
+const PREFS_KEY = 'local-whiteboard:prefs';
 
-/** Debounced autosave of committed elements + viewport to localStorage. */
+function loadPreferences(): Partial<Preferences> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null') as Partial<Preferences> | null;
+    if (raw && typeof raw === 'object') {
+      return {
+        gridOn: raw.gridOn === true,
+        theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : undefined,
+      };
+    }
+  } catch {
+    // ignore unreadable preferences
+  }
+  // First run: follow the Windows light/dark setting.
+  const dark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+  return { theme: dark ? 'dark' : 'light' };
+}
+
+const saved = loadFromStorage();
+export const store = new Store({
+  elements: saved?.elements,
+  viewport: saved?.viewport,
+  preferences: loadPreferences(),
+});
+
+/** Debounced autosave of committed elements + viewport, and immediate saving of preferences. */
 export function attachAutosave(s: Store, delayMs = 300): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastElements = s.getCommitted();
   let lastViewport = s.getState().viewport;
+  let lastPrefs = `${s.getState().gridOn}|${s.getState().theme}`;
   const flush = () => saveToStorage(s.getCommitted(), s.getState().viewport);
 
   const unsubscribe = s.subscribe(() => {
+    const { gridOn, theme, viewport } = s.getState();
+    const prefs = `${gridOn}|${theme}`;
+    if (prefs !== lastPrefs) {
+      lastPrefs = prefs;
+      try {
+        localStorage.setItem(PREFS_KEY, JSON.stringify({ gridOn, theme }));
+      } catch {
+        // storage blocked: preferences just won't persist
+      }
+    }
     const elements = s.getCommitted();
-    const viewport = s.getState().viewport;
     if (elements === lastElements && viewport === lastViewport) return;
     lastElements = elements;
     lastViewport = viewport;

@@ -29,6 +29,11 @@ interface BaseElement {
   sketchy: boolean;
   /** Random seed so the hand-drawn look stays stable between redraws. */
   seed: number;
+  /**
+   * Groups this element belongs to, innermost first, outermost last (same as Excalidraw).
+   * Clicking any member selects every element of its outermost group.
+   */
+  groupIds?: string[];
 }
 
 /** Shapes that can hold a text label and that arrows can attach to. */
@@ -104,3 +109,7 @@ export interface TextEditing {
   /** Set when editing the label of a shape. */
   containerId?: string;
 }
+
+export type Theme = 'light' | 'dark';
+
+export type AlignMode = 'left' | 'centerX' | 'right' | 'top' | 'centerY' | 'bottom';

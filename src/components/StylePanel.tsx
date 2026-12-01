@@ -1,7 +1,26 @@
-import { changeLayer, changeStyle, deleteSelected, duplicateSelected } from '../actions';
+import {
+  alignSelected,
+  changeLayer,
+  changeStyle,
+  deleteSelected,
+  distributeSelected,
+  duplicateSelected,
+  groupSelected,
+  ungroupSelected,
+} from '../actions';
+import { selectionUnits } from '../arrange';
 import { store, useAppState } from '../appStore';
-import type { Style, Tool, WhiteboardElement } from '../types';
+import type { AlignMode, Style, Tool, WhiteboardElement } from '../types';
 import { Icon } from './Icon';
+
+const ALIGN_BUTTONS: [AlignMode, string, string, string][] = [
+  ['left', 'Align left', 'alignLeft', 'Ctrl+Shift+←'],
+  ['centerX', 'Center horizontally', 'alignCenterX', ''],
+  ['right', 'Align right', 'alignRight', 'Ctrl+Shift+→'],
+  ['top', 'Align top', 'alignTop', 'Ctrl+Shift+↑'],
+  ['centerY', 'Center vertically', 'alignCenterY', ''],
+  ['bottom', 'Align bottom', 'alignBottom', 'Ctrl+Shift+↓'],
+];
 
 const STROKE_COLORS: [string, string][] = [
   ['Black', '#1e1e1e'],
@@ -66,6 +85,8 @@ export function StylePanel() {
   const showFont = types.has('text') || hasLabel;
   const showWidth = [...types].some((t) => t !== 'text');
   const current = currentStyle(selected, style, elements);
+  const units = selectionUnits(elements, selectedIds).length;
+  const grouped = selected.some((el) => el.groupIds?.length);
   const set = (patch: Partial<Style>) => changeStyle(store, patch);
 
   return (
@@ -191,6 +212,67 @@ export function StylePanel() {
             >
               <Icon name="trash" size={16} />
             </button>
+          </div>
+        </fieldset>
+      )}
+
+      {(units >= 2 || grouped) && (
+        <fieldset>
+          <legend>Arrange</legend>
+          {units >= 2 && (
+            <div className="icon-grid">
+              {ALIGN_BUTTONS.map(([mode, label, icon, keys]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-label={label}
+                  title={keys ? `${label} (${keys})` : label}
+                  onClick={() => alignSelected(store, mode)}
+                >
+                  <Icon name={icon} size={16} />
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-label="Distribute horizontally"
+                title="Distribute horizontally (3+ items)"
+                disabled={units < 3}
+                onClick={() => distributeSelected(store, 'x')}
+              >
+                <Icon name="distributeX" size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label="Distribute vertically"
+                title="Distribute vertically (3+ items)"
+                disabled={units < 3}
+                onClick={() => distributeSelected(store, 'y')}
+              >
+                <Icon name="distributeY" size={16} />
+              </button>
+            </div>
+          )}
+          <div className="segmented" style={{ marginTop: units >= 2 ? 6 : 0 }}>
+            {units >= 2 && (
+              <button
+                type="button"
+                aria-label="Group"
+                title="Group (Ctrl+G)"
+                onClick={() => groupSelected(store)}
+              >
+                <Icon name="group" size={16} />
+              </button>
+            )}
+            {grouped && (
+              <button
+                type="button"
+                aria-label="Ungroup"
+                title="Ungroup (Ctrl+Shift+G)"
+                onClick={() => ungroupSelected(store)}
+              >
+                <Icon name="ungroup" size={16} />
+              </button>
+            )}
           </div>
         </fieldset>
       )}

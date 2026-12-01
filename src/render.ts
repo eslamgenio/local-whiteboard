@@ -15,6 +15,7 @@ import {
   selectionScreenBounds,
   worldToScreen,
 } from './geometry';
+import { GRID_SIZE } from './arrange';
 import { LINE_HEIGHT, fontString } from './text';
 import type { Bounds, Point, Viewport, WhiteboardElement } from './types';
 
@@ -178,6 +179,8 @@ export interface RenderOptions {
   bindingHighlightId?: string | null;
   /** Element not to draw (e.g. text currently in the editor). */
   hiddenId?: string | null;
+  /** Draw the snapping grid. */
+  grid?: boolean;
   background?: string | null;
 }
 
@@ -203,6 +206,8 @@ export function renderScene(
   const [vx1, vy1] = screenToWorld([0, 0], v);
   const [vx2, vy2] = screenToWorld([canvas.width / dpr, canvas.height / dpr], v);
   const visible = expandBounds({ minX: vx1, minY: vy1, maxX: vx2, maxY: vy2 }, 50);
+
+  if (opts.grid) drawGrid(ctx, visible, v.zoom);
 
   for (const el of elements) {
     if (el.id === opts.hiddenId) continue;
@@ -239,6 +244,25 @@ export function renderScene(
     ctx.fillRect(x1, y1, x2 - x1, y2 - y1);
     ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
   }
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, visible: Bounds, zoom: number): void {
+  // When zoomed far out, draw every 5th line only so the grid doesn't turn into a gray wash.
+  const step = GRID_SIZE * zoom < 8 ? GRID_SIZE * 5 : GRID_SIZE;
+  ctx.save();
+  ctx.lineWidth = 1 / zoom; // 1 screen pixel
+  ctx.beginPath();
+  for (let x = Math.floor(visible.minX / step) * step; x <= visible.maxX; x += step) {
+    ctx.moveTo(x, visible.minY);
+    ctx.lineTo(x, visible.maxY);
+  }
+  for (let y = Math.floor(visible.minY / step) * step; y <= visible.maxY; y += step) {
+    ctx.moveTo(visible.minX, y);
+    ctx.lineTo(visible.maxX, y);
+  }
+  ctx.strokeStyle = '#e9ecef';
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawSelection(ctx: CanvasRenderingContext2D, selected: WhiteboardElement[], v: Viewport): void {

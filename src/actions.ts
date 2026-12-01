@@ -12,8 +12,9 @@ import {
   type LoadedScene,
 } from './persistence';
 import { cloneElements, reorder, withLabels, type LayerMove } from './scene';
+import { alignElements, distributeElements, groupElements, ungroupElements } from './arrange';
 import { DEFAULT_VIEWPORT, Store } from './store';
-import type { Point, ShapeElement, Style, TextEditing, WhiteboardElement } from './types';
+import type { AlignMode, Point, ShapeElement, Style, TextEditing, WhiteboardElement } from './types';
 
 let messageTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -343,4 +344,39 @@ export function clearBoard(store: Store): void {
   store.setSelection([]);
   forgetCurrentFile();
   notify(store, 'Board cleared (Ctrl+Z to undo)');
+}
+
+// ---------- Groups, align, grid, theme ----------
+
+export function groupSelected(store: Store): void {
+  const { elements, selectedIds } = store.getState();
+  const grouped = groupElements(elements, selectedIds);
+  if (!grouped) return notify(store, 'Select at least two things to group');
+  store.commit(grouped);
+}
+
+export function ungroupSelected(store: Store): void {
+  const { elements, selectedIds } = store.getState();
+  const ungrouped = ungroupElements(elements, selectedIds);
+  if (ungrouped) store.commit(ungrouped);
+}
+
+export function alignSelected(store: Store, mode: AlignMode): void {
+  const { elements, selectedIds } = store.getState();
+  store.commit(alignElements(elements, selectedIds, mode));
+}
+
+export function distributeSelected(store: Store, axis: 'x' | 'y'): void {
+  const { elements, selectedIds } = store.getState();
+  store.commit(distributeElements(elements, selectedIds, axis));
+}
+
+export function toggleGrid(store: Store): void {
+  const on = !store.getState().gridOn;
+  store.setGridOn(on);
+  notify(store, on ? 'Grid on: drawing snaps to the grid' : 'Grid off');
+}
+
+export function toggleTheme(store: Store): void {
+  store.setTheme(store.getState().theme === 'dark' ? 'light' : 'dark');
 }

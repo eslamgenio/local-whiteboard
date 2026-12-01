@@ -201,6 +201,31 @@ button:focus-visible {
   color: #2f4fd8;
 }
 
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.icon-grid button {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: #fafafb;
+}
+
+[data-theme='dark'] .icon-grid button {
+  background: #2a2a31;
+}
+
+.style-panel {
+  max-height: calc(100vh - 140px);
+  overflow-y: auto;
+}
+
 .width-sample {
   display: block;
   width: 22px;
@@ -314,6 +339,53 @@ kbd {
   text-align: center;
   line-height: 1.6;
   pointer-events: none;
+}
+
+/* ---------- Dark mode ----------
+   Like Excalidraw, the drawing itself is shown inverted (so a black stroke reads as light),
+   while saved files and exports keep the real colors. */
+
+[data-theme='dark'] {
+  --panel-bg: #232329;
+  --panel-border: #3a3a44;
+  --text: #e3e3e8;
+  --muted: #a0a0ab;
+  --accent-soft: #383d66;
+  color-scheme: dark;
+}
+
+[data-theme='dark'] body,
+[data-theme='dark'] #root {
+  background: #121212;
+}
+
+[data-theme='dark'] .board,
+[data-theme='dark'] .text-editor {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+[data-theme='dark'] .icon-button:hover:not(:disabled),
+[data-theme='dark'] .zoom-value:hover,
+[data-theme='dark'] kbd {
+  background: #2e2e36;
+}
+
+[data-theme='dark'] .segmented button {
+  background: #2a2a31;
+}
+
+[data-theme='dark'] .icon-button.active,
+[data-theme='dark'] .segmented button.active {
+  color: #b4c0ff;
+}
+
+[data-theme='dark'] .toast {
+  background: #e3e3e8;
+  color: #1e1e1e;
+}
+
+[data-theme='dark'] .empty-hint {
+  color: #6b6b76;
 }
 
 .text-editor {

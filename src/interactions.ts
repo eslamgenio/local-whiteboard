@@ -1,6 +1,7 @@
 // Mouse/pen/touch handling on the canvas: a small state machine of "gestures".
 
 import { commitTextEditing, editShapeLabel, finishDrawing, startTextEditing } from './actions';
+import { expandGroups, snapPoint, snapValue } from './arrange';
 import { createElement, newId } from './elements';
 import {
   HIT_TOLERANCE,
@@ -42,9 +43,11 @@ type Gesture =
       startWorld: Point;
       startScreen: Point;
       startElements: Map<string, WhiteboardElement>;
+      /** Combined bounds of what is being moved (used for grid snapping). */
+      startBounds: Bounds;
       moved: boolean;
-      /** If the user just clicks (no drag) on a multi-selection, select only this one. */
-      selectOnlyOnClick: string | null;
+      /** If the user just clicks (no drag) on a multi-selection, select only this element/group. */
+      selectOnlyOnClick: string[] | null;
     }
   | {
       kind: 'resize';
@@ -117,6 +120,8 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
   };
   const toWorld = (screen: Point): Point => screenToWorld(screen, store.getState().viewport);
   const tolerance = () => HIT_TOLERANCE / store.getState().viewport.zoom;
+  /** World point, snapped to the grid when the grid is on. */
+  const snapped = (p: Point): Point => (store.getState().gridOn ? snapPoint(p) : p);
   const bindDistance = () => BIND_DISTANCE / store.getState().viewport.zoom;
 
   function selectedElements(): WhiteboardElement[] {
@@ -216,14 +221,16 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
           return;
         }
 
+        // Clicking a grouped element picks up its whole (outermost) group.
+        const unit = expandGroups(s.elements, [hit.id]);
         const alreadySelected = s.selectedIds.includes(hit.id);
         let selection: readonly string[];
         if (e.shiftKey) {
           selection = alreadySelected
-            ? s.selectedIds.filter((id) => id !== hit.id)
-            : [...s.selectedIds, hit.id];
+            ? s.selectedIds.filter((id) => !unit.includes(id))
+            : [...new Set([...s.selectedIds, ...unit])];
         } else {
-          selection = alreadySelected ? s.selectedIds : [hit.id];
+          selection = alreadySelected ? s.selectedIds : unit;
         }
         store.setSelection(selection);
         if (!selection.includes(hit.id)) return; // shift-click removed it: nothing to drag
@@ -247,8 +254,9 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
           startWorld: world,
           startScreen: screen,
           startElements,
+          startBounds: getCommonBounds([...startElements.values()])!,
           moved: false,
-          selectOnlyOnClick: !e.shiftKey && alreadySelected && selection.length > 1 ? hit.id : null,
+          selectOnlyOnClick: !e.shiftKey && alreadySelected && selection.length > unit.length ? unit : null,
         };
         return;
       }
@@ -257,7 +265,8 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
       case 'ellipse':
       case 'line':
       case 'arrow': {
-        const el = createElement(s.tool, world, s.style);
+        const start = snapped(world);
+        const el = createElement(s.tool, start, s.style);
         let startShapeId: string | null = null;
         if (isConnector(el)) {
           startShapeId = getBindableShapeAt(s.elements, world, bindDistance())?.id ?? null;
@@ -268,7 +277,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         gesture = {
           kind: 'create',
           id: el.id,
-          start: world,
+          start,
           startScreen: screen,
           lastScreen: screen,
           startShapeId,
@@ -316,8 +325,9 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
       case 'create': {
         gesture.lastScreen = screen;
         const { id, start, startShapeId } = gesture;
-        let dx = world[0] - start[0];
-        let dy = world[1] - start[1];
+        const current = snapped(world);
+        let dx = current[0] - start[0];
+        let dy = current[1] - start[1];
         let highlight: string | null = null;
         const updated = s.elements.map((el): WhiteboardElement => {
           if (el.id !== id) return el;
@@ -380,8 +390,13 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         const distance = Math.hypot(screen[0] - gesture.startScreen[0], screen[1] - gesture.startScreen[1]);
         if (!gesture.moved && distance < DRAG_THRESHOLD) return;
         gesture.moved = true;
-        const dx = world[0] - gesture.startWorld[0];
-        const dy = world[1] - gesture.startWorld[1];
+        let dx = world[0] - gesture.startWorld[0];
+        let dy = world[1] - gesture.startWorld[1];
+        if (s.gridOn) {
+          // Snap the top-left corner of what is moving onto the grid.
+          dx = snapValue(gesture.startBounds.minX + dx) - gesture.startBounds.minX;
+          dy = snapValue(gesture.startBounds.minY + dy) - gesture.startBounds.minY;
+        }
         const updates = new Map<string, WhiteboardElement>();
         for (const [id, el] of gesture.startElements) updates.set(id, { ...el, x: el.x + dx, y: el.y + dy });
         store.setElements(replaceById(s.elements, updates));
@@ -391,6 +406,14 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         const dx = world[0] - gesture.startWorld[0];
         const dy = world[1] - gesture.startWorld[1];
         const target = resizeBounds(gesture.startBounds, gesture.handle, dx, dy, e.shiftKey);
+        if (s.gridOn && !e.shiftKey) {
+          // Snap only the edges being dragged.
+          const h = gesture.handle;
+          if (h.includes('w')) target.minX = snapValue(target.minX);
+          if (h.includes('e')) target.maxX = snapValue(target.maxX);
+          if (h.includes('n')) target.minY = snapValue(target.minY);
+          if (h.includes('s')) target.maxY = snapValue(target.maxY);
+        }
         const resized = mapElementsToBounds(gesture.startElements, gesture.startBounds, target);
         store.setElements(replaceById(s.elements, new Map(resized.map((el) => [el.id, el]))));
         return;
@@ -403,7 +426,10 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         const shape = getBindableShapeAt(s.elements, world, bindDistance(), other?.elementId);
         store.setBindingHighlight(shape?.id ?? null);
         store.setElements(
-          replaceById(s.elements, new Map([[id, withEndpoint(el, which, world, shape?.id ?? null)]])),
+          replaceById(
+            s.elements,
+            new Map([[id, withEndpoint(el, which, shape ? world : snapped(world), shape?.id ?? null)]]),
+          ),
         );
         return;
       }
@@ -413,7 +439,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         const inside = s.elements
           .filter((el) => !isBoundText(el) && boundsContains(box, getElementBounds(el)))
           .map((el) => el.id);
-        store.setSelection([...new Set([...gesture.baseSelection, ...inside])]);
+        store.setSelection([...new Set([...gesture.baseSelection, ...expandGroups(s.elements, inside)])]);
         return;
       }
       case 'erase': {
@@ -435,7 +461,12 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
       case 'create': {
         const dragged = Math.hypot(g.lastScreen[0] - g.startScreen[0], g.lastScreen[1] - g.startScreen[1]);
         const el = s.elements.find((x) => x.id === g.id);
-        if (!el || dragged < DRAG_THRESHOLD) {
+        // With grid snapping a short drag can still end on the start point: that's empty too.
+        const empty =
+          !el ||
+          (isShape(el) && (el.width === 0 || el.height === 0)) ||
+          (isConnector(el) && el.points.every(([x, y]) => x === 0 && y === 0));
+        if (empty || dragged < DRAG_THRESHOLD) {
           store.revert(); // a click without dragging creates nothing
         } else {
           store.commit();
@@ -448,7 +479,7 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         break;
       case 'move':
         if (g.moved) store.commit();
-        else if (g.selectOnlyOnClick) store.setSelection([g.selectOnlyOnClick]);
+        else if (g.selectOnlyOnClick) store.setSelection(g.selectOnlyOnClick);
         break;
       case 'resize':
       case 'endpoint':

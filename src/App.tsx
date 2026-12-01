@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { attachAutosave, store } from './appStore';
+import { attachAutosave, store, useAppState } from './appStore';
+import { attachFileLaunch, registerServiceWorker } from './pwa';
 import { BoardCanvas, TextEditor } from './components/Board';
 import { EmptyHint, HelpPanel, MenuBar, Toast, ZoomControls } from './components/Controls';
 import { StylePanel } from './components/StylePanel';
@@ -8,6 +9,16 @@ import { attachShortcuts } from './shortcuts';
 
 export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
+  const { theme } = useAppState();
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    registerServiceWorker();
+    attachFileLaunch(store);
+  }, []);
 
   useEffect(() => {
     const detachShortcuts = attachShortcuts(store);

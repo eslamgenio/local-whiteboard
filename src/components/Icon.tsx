@@ -7,6 +7,21 @@ const PATHS: Record<string, ReactNode> = {
   ),
   rectangle: <rect x="4" y="5" width="16" height="14" rx="2" />,
   diamond: <path d="M12 3l9 9-9 9-9-9z" />,
+  grid: <path d="M3 3h18v18H3zM9 3v18M15 3v18M3 9h18M3 15h18" />,
+  moon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />,
+  sun: (
+    <path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10zM12 1v2M12 21v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M1 12h2M21 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" />
+  ),
+  group: <path d="M3 3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M3 7V3M8 8h5v5H8zM11 11h5v5h-5z" />,
+  ungroup: <path d="M4 4h6v6H4zM14 14h6v6h-6z" />,
+  alignLeft: <path d="M4 3v18M8 7h12v4H8zM8 14h7v4H8z" />,
+  alignCenterX: <path d="M12 3v18M6 7h12v4H6zM8.5 14h7v4h-7z" />,
+  alignRight: <path d="M20 3v18M4 7h12v4H4zM9 14h7v4H9z" />,
+  alignTop: <path d="M3 4h18M7 8h4v12H7zM14 8h4v7h-4z" />,
+  alignCenterY: <path d="M3 12h18M7 6h4v12H7zM14 8.5h4v7h-4z" />,
+  alignBottom: <path d="M3 20h18M7 4h4v12H7zM14 9h4v7h-4z" />,
+  distributeX: <path d="M4 3v18M20 3v18M10 7h4v10h-4z" />,
+  distributeY: <path d="M3 4h18M3 20h18M7 10h10v4H7z" />,
   eraser: (
     <path d="M7 21h10M5.5 14.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 20H8.5l-3-3a1.8 1.8 0 0 1 0-2.5zM9 11l6 6" />
   ),

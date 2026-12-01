@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "format": "prettier --write src e2e",
-    "check": "tsc -b && oxlint && vitest run"
+    "check": "tsc -b && oxlint && vitest run",
+    "app": "vite build && vite preview --port 5173 --strictPort --open",
+    "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {
     "react": "^19.3.1",

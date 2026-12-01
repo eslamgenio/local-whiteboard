@@ -6,6 +6,8 @@ import {
   redo,
   resetZoom,
   saveBoard,
+  toggleGrid,
+  toggleTheme,
   undo,
   zoomBy,
   zoomToFit,
@@ -15,6 +17,7 @@ import { SHORTCUT_HELP } from '../shortcuts';
 import { Icon } from './Icon';
 
 export function MenuBar() {
+  const { gridOn, theme } = useAppState();
   return (
     <div className="panel menu-bar" role="toolbar" aria-label="File">
       <button
@@ -61,6 +64,26 @@ export function MenuBar() {
         onClick={() => clearBoard(store)}
       >
         <Icon name="trash" />
+      </button>
+      <span className="toolbar-divider" />
+      <button
+        type="button"
+        className={`icon-button${gridOn ? ' active' : ''}`}
+        aria-label="Snap to grid"
+        aria-pressed={gridOn}
+        title="Show grid and snap to it (Ctrl+')"
+        onClick={() => toggleGrid(store)}
+      >
+        <Icon name="grid" />
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
+        title={`${theme === 'dark' ? 'Light' : 'Dark'} mode (Alt+Shift+D)`}
+        onClick={() => toggleTheme(store)}
+      >
+        <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
       </button>
     </div>
   );

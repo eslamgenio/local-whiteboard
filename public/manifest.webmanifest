@@ -1,0 +1,26 @@
+{
+  "name": "Local Whiteboard",
+  "short_name": "Whiteboard",
+  "description": "Free, local whiteboard for sketches and diagrams",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#4a6cf7",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "file_handlers": [
+    {
+      "action": "/",
+      "accept": {
+        "application/json": [".json"],
+        "application/vnd.excalidraw+json": [".excalidraw"]
+      }
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
