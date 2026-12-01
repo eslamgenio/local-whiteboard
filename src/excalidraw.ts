@@ -81,7 +81,8 @@ export function convertExcalidraw(data: Raw, files: Record<string, BinaryFile> =
       : 'solid';
     let fillStyle: FillStyle = 'hachure';
     if (FILL_STYLES.includes(r.fillStyle as FillStyle)) fillStyle = r.fillStyle as FillStyle;
-    else if (r.fillStyle !== undefined) report.add('{n} element(s) with an unknown fill style drawn with hachure');
+    else if (r.fillStyle !== undefined)
+      report.add('{n} element(s) with an unknown fill style drawn with hachure');
     const angle = isNum(r.angle) ? normalizeAngle(r.angle) : 0;
     if (isStr(r.link) && r.link.trim() !== '') report.add('{n} link(s) on elements not imported');
 
@@ -144,7 +145,8 @@ export function convertExcalidraw(data: Raw, files: Record<string, BinaryFile> =
           ] as const) {
             if (!isStr(value)) continue;
             const head = toArrowhead(value);
-            if (!head) report.add('{n} arrowhead(s) of an unsupported kind (e.g. crow’s foot) drawn as plain arrows');
+            if (!head)
+              report.add('{n} arrowhead(s) of an unsupported kind (e.g. crow’s foot) drawn as plain arrows');
             set(head ?? 'arrow');
           }
           // No heads = a plain line; any head = an arrow (Excalidraw lines can have heads too).
@@ -167,7 +169,8 @@ export function convertExcalidraw(data: Raw, files: Record<string, BinaryFile> =
           }
           if (isRounded(r) && points.length > 2) el.curved = true;
           const elbowed = r.elbowed === true;
-          if (elbowed) report.add('{n} elbow arrow(s) imported as fixed bent lines (they no longer re-route)');
+          if (elbowed)
+            report.add('{n} elbow arrow(s) imported as fixed bent lines (they no longer re-route)');
           // Elbow arrows keep their exact shape, so they are not re-attached to shapes.
           const start = elbowed ? undefined : binding(r.startBinding);
           const end = elbowed ? undefined : binding(r.endBinding);

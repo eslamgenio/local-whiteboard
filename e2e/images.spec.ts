@@ -40,7 +40,13 @@ async function insertFromDisk(page: Page) {
 }
 
 /** Make a PNG of the given size inside the page and hand it to `use` as a File (via DataTransfer). */
-async function dispatchImage(page: Page, kind: 'paste' | 'drop', width: number, height: number, at = [640, 400]) {
+async function dispatchImage(
+  page: Page,
+  kind: 'paste' | 'drop',
+  width: number,
+  height: number,
+  at = [640, 400],
+) {
   await page.evaluate(
     async ([k, w, h, x, y]) => {
       const canvas = document.createElement('canvas');
@@ -53,10 +59,18 @@ async function dispatchImage(page: Page, kind: 'paste' | 'drop', width: number, 
       const data = new DataTransfer();
       data.items.add(new File([blob], 'shot.png', { type: 'image/png' }));
       if (k === 'paste') {
-        document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        document.body.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+        );
       } else {
         const target = document.querySelector('[data-testid="whiteboard-canvas"]')!;
-        const opts = { dataTransfer: data, bubbles: true, cancelable: true, clientX: x as number, clientY: y as number };
+        const opts = {
+          dataTransfer: data,
+          bubbles: true,
+          cancelable: true,
+          clientX: x as number,
+          clientY: y as number,
+        };
         target.dispatchEvent(new DragEvent('dragover', opts));
         target.dispatchEvent(new DragEvent('drop', opts));
       }
@@ -78,8 +92,18 @@ test('insert an image from disk, resize it keeping its proportions, export it', 
   expect(s.selectedIds).toEqual([img.id]);
 
   // Drag the bottom-right handle to the right only: the height follows (aspect ratio kept).
-  const v = await page.evaluate(() => (window as unknown as { __whiteboard: { getState(): { viewport: { offsetX: number; offsetY: number; zoom: number } } } }).__whiteboard.getState().viewport);
-  const se: [number, number] = [(img.x + img.width) * v.zoom + v.offsetX + 4, (img.y + img.height) * v.zoom + v.offsetY + 4];
+  const v = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          __whiteboard: { getState(): { viewport: { offsetX: number; offsetY: number; zoom: number } } };
+        }
+      ).__whiteboard.getState().viewport,
+  );
+  const se: [number, number] = [
+    (img.x + img.width) * v.zoom + v.offsetX + 4,
+    (img.y + img.height) * v.zoom + v.offsetY + 4,
+  ];
   await page.mouse.move(...se);
   await page.mouse.down();
   await page.mouse.move(se[0] + 80, se[1], { steps: 6 });
@@ -135,7 +159,9 @@ test('duplicate and copy/paste keep the picture; autosave keeps only used pictur
   // Copy puts the picture data on the clipboard together with the elements.
   const copied = await page.evaluate(() => {
     const data = new DataTransfer();
-    document.body.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+    document.body.dispatchEvent(
+      new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
     return data.getData('text/plain');
   });
   expect(JSON.parse(copied).files[img.fileId!].dataURL).toMatch(/^data:image\/png/);

@@ -44,7 +44,10 @@ export function getLoadedImage(fileId: string, file: BinaryFile | undefined): HT
 }
 
 /** Wait until every picture used by `elements` is decoded (before exporting a PNG). */
-export async function preloadImages(elements: readonly WhiteboardElement[], files: BinaryFiles): Promise<void> {
+export async function preloadImages(
+  elements: readonly WhiteboardElement[],
+  files: BinaryFiles,
+): Promise<void> {
   await Promise.all(
     elements.map(async (el) => {
       if (el.type !== 'image' || !files[el.fileId]) return;
@@ -131,7 +134,10 @@ export async function prepareImage(blob: Blob): Promise<PreparedImage> {
 }
 
 /** Only the files that `elements` use (unused pictures are not saved). */
-export function usedFiles(elements: readonly WhiteboardElement[], files: BinaryFiles): Record<string, BinaryFile> {
+export function usedFiles(
+  elements: readonly WhiteboardElement[],
+  files: BinaryFiles,
+): Record<string, BinaryFile> {
   const used: Record<string, BinaryFile> = {};
   for (const el of elements) {
     if (el.type === 'image' && files[el.fileId]) used[el.fileId] = files[el.fileId];

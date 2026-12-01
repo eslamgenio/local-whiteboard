@@ -61,8 +61,7 @@ export function endHead(el: LinearElement): Arrowhead | null {
 }
 
 /** Opacity as 0–1 for drawing. */
-export const alphaOf = (el: WhiteboardElement): number =>
-  Math.max(0, Math.min(100, el.opacity ?? 100)) / 100;
+export const alphaOf = (el: WhiteboardElement): number => Math.max(0, Math.min(100, el.opacity ?? 100)) / 100;
 
 /** A new zero-size element at world point `at`, styled with `style`. */
 export function createElement(

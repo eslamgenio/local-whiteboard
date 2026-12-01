@@ -418,7 +418,10 @@ export function renderScene(
       ctx.setLineDash([]);
       const b = selectionScreenBounds(getElementBounds(target), v);
       if (angleOf(target)) {
-        strokePolygon(ctx, rotatedCorners(target).map((p) => worldToScreen(p, v)));
+        strokePolygon(
+          ctx,
+          rotatedCorners(target).map((p) => worldToScreen(p, v)),
+        );
       } else {
         ctx.beginPath();
         ctx.roundRect(b.minX - 2, b.minY - 2, b.maxX - b.minX + 4, b.maxY - b.minY + 4, 6);

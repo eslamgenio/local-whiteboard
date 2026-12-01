@@ -282,6 +282,7 @@ export function StylePanel() {
             <button
               type="button"
               className={!current.rounded ? 'active' : ''}
+              aria-label="Sharp edges"
               aria-pressed={!current.rounded}
               onClick={() => set({ rounded: false })}
             >
@@ -290,6 +291,7 @@ export function StylePanel() {
             <button
               type="button"
               className={current.rounded ? 'active' : ''}
+              aria-label="Round edges"
               aria-pressed={current.rounded}
               onClick={() => set({ rounded: true })}
             >
@@ -306,6 +308,7 @@ export function StylePanel() {
             <button
               type="button"
               className={!current.curved ? 'active' : ''}
+              aria-label="Straight lines"
               aria-pressed={!current.curved}
               onClick={() => set({ curved: false })}
             >
@@ -314,6 +317,7 @@ export function StylePanel() {
             <button
               type="button"
               className={current.curved ? 'active' : ''}
+              aria-label="Curved lines"
               aria-pressed={current.curved}
               title="Smooth curve through the points of lines with bends"
               onClick={() => set({ curved: true })}
@@ -328,7 +332,11 @@ export function StylePanel() {
                 value={current.startArrowhead}
                 onChange={(v) => set({ startArrowhead: v })}
               />
-              <ArrowheadSelect label="End" value={current.endArrowhead} onChange={(v) => set({ endArrowhead: v })} />
+              <ArrowheadSelect
+                label="End"
+                value={current.endArrowhead}
+                onChange={(v) => set({ endArrowhead: v })}
+              />
             </div>
           )}
         </fieldset>

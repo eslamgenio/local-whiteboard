@@ -224,7 +224,10 @@ export function attachInteractions(canvas: HTMLCanvasElement, store: Store): () 
         const selected = selectedElements();
         const frame = connector ? null : getSelectionFrame(selected);
         if (frame && isOnRotationHandle(screen, frame, s.viewport)) {
-          const center: Point = [(frame.box.minX + frame.box.maxX) / 2, (frame.box.minY + frame.box.maxY) / 2];
+          const center: Point = [
+            (frame.box.minX + frame.box.maxX) / 2,
+            (frame.box.minY + frame.box.maxY) / 2,
+          ];
           gesture = {
             kind: 'rotate',
             center,

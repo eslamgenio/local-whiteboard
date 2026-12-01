@@ -50,7 +50,10 @@ export function exportToCanvas(
   return canvas;
 }
 
-export async function exportToPngBlob(elements: readonly WhiteboardElement[], files: BinaryFiles = {}): Promise<Blob> {
+export async function exportToPngBlob(
+  elements: readonly WhiteboardElement[],
+  files: BinaryFiles = {},
+): Promise<Blob> {
   await preloadImages(elements, files);
   const canvas = exportToCanvas(elements, files);
   return new Promise((resolve, reject) => {

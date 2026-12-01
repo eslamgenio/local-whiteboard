@@ -126,7 +126,18 @@ describe('file version 3 style fields', () => {
       endArrowhead: null,
       strokeStyle: 'dotted',
     },
-    { id: 't', type: 'text', x: 0, y: 300, text: 'Hi', fontSize: 20, width: 30, height: 25, textAlign: 'right', ...base },
+    {
+      id: 't',
+      type: 'text',
+      x: 0,
+      y: 300,
+      text: 'Hi',
+      fontSize: 20,
+      width: 30,
+      height: 25,
+      textAlign: 'right',
+      ...base,
+    },
   ];
 
   it('round-trips the new fields', () => {
@@ -147,11 +158,22 @@ describe('file version 3 style fields', () => {
           rounded: 'yes',
         },
         { ...styled[1], startArrowhead: 'crowfoot', endArrowhead: 7, curved: 1 },
-        { id: 'old', type: 'arrow', x: 0, y: 0, points: [[0, 0], [10, 0]], ...base },
+        {
+          id: 'old',
+          type: 'arrow',
+          x: 0,
+          y: 0,
+          points: [
+            [0, 0],
+            [10, 0],
+          ],
+          ...base,
+        },
       ],
     });
     const [r, a, old] = parseScene(text).elements;
-    for (const key of ['strokeStyle', 'fillStyle', 'opacity', 'angle', 'rounded']) expect(r).not.toHaveProperty(key);
+    for (const key of ['strokeStyle', 'fillStyle', 'opacity', 'angle', 'rounded'])
+      expect(r).not.toHaveProperty(key);
     for (const key of ['startArrowhead', 'endArrowhead', 'curved']) expect(a).not.toHaveProperty(key);
     expect(endHead(old as LinearElement)).toBe('arrow'); // arrows from older files keep their head
     expect(startHead(old as LinearElement)).toBeNull();
@@ -160,7 +182,20 @@ describe('file version 3 style fields', () => {
   it('applies a stored line rotation to its points', () => {
     const text = JSON.stringify({
       type: 'local-whiteboard',
-      elements: [{ id: 'l', type: 'line', x: 0, y: 0, points: [[0, 0], [100, 0]], angle: Math.PI, ...base }],
+      elements: [
+        {
+          id: 'l',
+          type: 'line',
+          x: 0,
+          y: 0,
+          points: [
+            [0, 0],
+            [100, 0],
+          ],
+          angle: Math.PI,
+          ...base,
+        },
+      ],
     });
     const l = parseScene(text).elements[0] as LinearElement;
     expect(l.angle).toBeUndefined();
@@ -180,10 +215,22 @@ describe('file version 3 style fields', () => {
 
 describe('images in board files', () => {
   const pic = 'data:image/png;base64,iVBORw0KGgo=';
-  const image: WhiteboardElement = { id: 'i', type: 'image', x: 5, y: 6, width: 40, height: 30, fileId: 'f1', ...base };
+  const image: WhiteboardElement = {
+    id: 'i',
+    type: 'image',
+    x: 5,
+    y: 6,
+    width: 40,
+    height: 30,
+    fileId: 'f1',
+    ...base,
+  };
 
   it('saves only the pictures that are still used', () => {
-    const files = { f1: { mimeType: 'image/png', dataURL: pic }, unused: { mimeType: 'image/png', dataURL: pic } };
+    const files = {
+      f1: { mimeType: 'image/png', dataURL: pic },
+      unused: { mimeType: 'image/png', dataURL: pic },
+    };
     const data = JSON.parse(serializeScene([image], undefined, files));
     expect(Object.keys(data.files)).toEqual(['f1']);
     expect(JSON.parse(serializeScene([], undefined, files)).files).toBeUndefined();

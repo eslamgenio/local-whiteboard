@@ -44,7 +44,11 @@ export function serializeScene(
 ): string {
   const used = usedFiles(elements, files);
   const withFiles = Object.keys(used).length > 0 ? { files: used } : {};
-  return JSON.stringify({ type: FILE_TYPE, version: FILE_VERSION, elements, viewport, ...withFiles }, null, 2);
+  return JSON.stringify(
+    { type: FILE_TYPE, version: FILE_VERSION, elements, viewport, ...withFiles },
+    null,
+    2,
+  );
 }
 
 // ---------- Validation (files can come from anywhere, so trust nothing) ----------
@@ -150,7 +154,13 @@ function sanitizeElement(raw: unknown): WhiteboardElement | null {
     }
     case 'image':
       if (!isNum(r.width) || !isNum(r.height) || !isStr(r.fileId)) return null;
-      return { ...base, type: 'image', width: Math.abs(r.width), height: Math.abs(r.height), fileId: r.fileId };
+      return {
+        ...base,
+        type: 'image',
+        width: Math.abs(r.width),
+        height: Math.abs(r.height),
+        fileId: r.fileId,
+      };
     case 'text':
       if (!isStr(r.text) || !isNum(r.fontSize) || !isNum(r.width) || !isNum(r.height)) return null;
       return {
@@ -177,7 +187,8 @@ export function sanitizeFiles(raw: unknown): Record<string, BinaryFile> {
     if (typeof value !== 'object' || value === null) continue;
     const { mimeType, dataURL } = value as Raw;
     if (!isStr(dataURL) || !dataURL.startsWith('data:image/')) continue;
-    const type = isStr(mimeType) && mimeType.startsWith('image/') ? mimeType : dataURL.slice(5, dataURL.indexOf(';'));
+    const type =
+      isStr(mimeType) && mimeType.startsWith('image/') ? mimeType : dataURL.slice(5, dataURL.indexOf(';'));
     out[id] = { mimeType: type, dataURL };
   }
   return out;

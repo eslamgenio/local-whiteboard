@@ -54,7 +54,15 @@ export function layoutLabel(
     same(label.width, size.width) &&
     same(label.height, size.height);
   if (unchanged) return { label, shape: nextShape };
-  const nextLabel: TextElement = { ...label, text: wrapped, originalText: source, textAlign: 'center', x, y, ...size };
+  const nextLabel: TextElement = {
+    ...label,
+    text: wrapped,
+    originalText: source,
+    textAlign: 'center',
+    x,
+    y,
+    ...size,
+  };
   if (angle) nextLabel.angle = angle;
   else delete nextLabel.angle;
   return { label: nextLabel, shape: nextShape };
